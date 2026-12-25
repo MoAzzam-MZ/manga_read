@@ -5,23 +5,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import app.common.HealthController;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-/**
- * Health is served at {@code /api/v1/health} in production (the {@code /api/v1}
- * servlet context path). Here we exercise the controller directly.
- */
+@WebMvcTest(HealthController.class)
 class HealthControllerTest {
 
-    private MockMvc mockMvc;
-
-    @BeforeEach
-    void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(new HealthController()).build();
-    }
+    @Autowired
+    MockMvc mockMvc;
 
     @Test
     void healthReturnsUp() throws Exception {

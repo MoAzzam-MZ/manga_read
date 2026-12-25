@@ -1,6 +1,7 @@
 FROM eclipse-temurin:21-jdk AS builder
 WORKDIR /workspace
-COPY mvnw .mvn/ .mvn/
+COPY mvnw .
+COPY .mvn .mvn/
 COPY pom.xml .
 RUN ./mvnw -B dependency:go-offline
 COPY src src
