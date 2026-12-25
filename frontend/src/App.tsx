@@ -23,7 +23,7 @@ export default function App() {
         <Route path="/library" element={<Library />} />
         <Route path="/history" element={<History />} />
         <Route path="/settings" element={<Settings />} />
-        <Route path="/" element={<Navigate to="/search" replace />} />
+        <Route path="/" element={<Home />} />
       </Routes>
     </Suspense>
   );

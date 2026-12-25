@@ -4,12 +4,12 @@ import { MemoryRouter } from 'react-router-dom';
 import App from './App';
 
 describe('App', () => {
-  it('renders the search page by default', async () => {
+  it('renders the home page by default', async () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <App />
       </MemoryRouter>
     );
-    expect(await screen.findByTestId('page-search')).toBeTruthy();
+    expect(await screen.findByTestId('page-home')).toBeTruthy();
   });
 });
