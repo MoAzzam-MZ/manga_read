@@ -1,0 +1,71 @@
+package app.common;
+
+import app.common.exceptions.DuplicateResourceException;
+import app.common.exceptions.NotFoundException;
+import app.common.exceptions.RateLimitedException;
+import app.common.exceptions.UpstreamFailedException;
+import app.common.exceptions.UpstreamTimeoutException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+import java.net.URI;
+
+/**
+ * Maps failures to RFC 9457 ProblemDetail responses.
+ *
+ * Statuses per spec: 400 validation, 401, 403 CSRF, 404, 409 duplicate,
+ * 429, 502 upstream failed, 504 upstream timeout.
+ *
+ * <p>Custom exceptions are thrown by later phases (auth, sources, library).
+ * Standard Spring exceptions are mapped here so controllers never invent
+ * error shapes.
+ */
+@RestControllerAdvice
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+    private ProblemDetail problem(HttpStatus status, String title, String detail, URI type) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(status, detail);
+        pd.setTitle(title);
+        pd.setType(type);
+        return pd;
+    }
+
+    @ExceptionHandler(NotFoundException.class)
+    ProblemDetail handleNotFound(NotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "Not Found", ex.getMessage(),
+                URI.create("https://manga.reader/problem/not-found"));
+    }
+
+    @ExceptionHandler(DuplicateResourceException.class)
+    ProblemDetail handleDuplicate(DuplicateResourceException ex) {
+        return problem(HttpStatus.CONFLICT, "Duplicate", ex.getMessage(),
+                URI.create("https://manga.reader/problem/duplicate"));
+    }
+
+    @ExceptionHandler(RateLimitedException.class)
+    ProblemDetail handleRateLimited(RateLimitedException ex) {
+        return problem(HttpStatus.TOO_MANY_REQUESTS, "Rate Limited", ex.getMessage(),
+                URI.create("https://manga.reader/problem/rate-limited"));
+    }
+
+    @ExceptionHandler(UpstreamFailedException.class)
+    ProblemDetail handleUpstreamFailed(UpstreamFailedException ex) {
+        return problem(HttpStatus.BAD_GATEWAY, "Upstream Failed", ex.getMessage(),
+                URI.create("https://manga.reader/problem/upstream-failed"));
+    }
+
+    @ExceptionHandler(UpstreamTimeoutException.class)
+    ProblemDetail handleUpstreamTimeout(UpstreamTimeoutException ex) {
+        return problem(HttpStatus.GATEWAY_TIMEOUT, "Upstream Timeout", ex.getMessage(),
+                URI.create("https://manga.reader/problem/upstream-timeout"));
+    }
+
+    @ExceptionHandler(Exception.class)
+    ProblemDetail handleUnexpected(Exception ex) {
+        return problem(HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error",
+                ex.getMessage(), URI.create("https://manga.reader/problem/internal"));
+    }
+}
