@@ -20,6 +20,8 @@ services:
       DATABASE_URL: jdbc:postgresql://db:5432/manga_reader
       DB_USERNAME: manga_reader
       DB_PASSWORD: manga_reader
+      APP_AUTH_USERNAME: ${APP_AUTH_USERNAME:-}
+      APP_AUTH_PASSWORD: ${APP_AUTH_PASSWORD:-}
     depends_on:
       db:
         condition: service_started
