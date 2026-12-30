@@ -9,3 +9,6 @@ frontend/.vite/
 
 # OS
 .DS_Store
+
+# Runtime index cache
+backend/index-cache/

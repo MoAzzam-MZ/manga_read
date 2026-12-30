@@ -28,7 +28,6 @@ public class RateLimitService {
 
     public void check(String remoteAddr) {
         String ip = remoteAddr == null ? "unknown" : remoteAddr;
-        System.out.println("AUTH_DEBUG rateLimit check ip=" + ip);
         Deque<Instant> timestamps = this.attempts.computeIfAbsent(ip, ignored -> new ConcurrentLinkedDeque<>());
         Instant cutoff = Instant.now().minusSeconds(WINDOW_SECONDS);
         synchronized (timestamps) {
@@ -36,7 +35,6 @@ public class RateLimitService {
                 timestamps.pollFirst();
             }
             if (timestamps.size() >= MAX_ATTEMPTS) {
-                System.out.println("AUTH_DEBUG rateLimit EXCEEDED ip=" + ip + " size=" + timestamps.size());
                 throw new RateLimitedException("Too many login attempts for " + ip + ". Try again later.");
             }
             timestamps.addLast(Instant.now());

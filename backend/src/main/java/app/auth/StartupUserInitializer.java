@@ -30,14 +30,11 @@ public class StartupUserInitializer implements CommandLineRunner {
     @Override
     public void run(String... args) {
         if (this.username.isBlank() || this.password.isBlank()) {
-            System.out.println("AUTH_DEBUG StartupUserInitializer: env vars blank, skipping user creation");
             return;
         }
         if (this.users.findByUsername(this.username).isPresent()) {
-            System.out.println("AUTH_DEBUG StartupUserInitializer: user " + this.username + " already exists");
             return;
         }
-        System.out.println("AUTH_DEBUG StartupUserInitializer: creating user " + this.username);
         User user = new User();
         user.setUsername(this.username);
         user.setPasswordHash(this.passwordEncoder.encode(this.password));
