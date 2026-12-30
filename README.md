@@ -5,9 +5,9 @@ Personal legal manga/comics web reader. Single-user.
 ## Stack
 
 - Backend: Java 21, Spring Boot 4.2.1, Maven, Spring Web, Validation, Data JPA, Flyway, Caffeine
-- DB: PostgreSQL 16 (Docker Compose)
+- DB: PostgreSQL 15 (Docker Compose)
 - Frontend: React 19, TypeScript, Vite, React Router 7, TanStack Query 5
-- Tests: JUnit 5, Mockito, Testcontainers, WireMock (backend); Vitest, React Testing Library, MSW, Playwright (frontend)
+- Tests: JUnit 5, Mockito, Testcontainers (backend); Vitest, React Testing Library, MSW, Playwright (frontend)
 
 ## Structure
 
@@ -45,7 +45,7 @@ curl http://localhost:8080/api/v1/health
 
 ```bash
 cd backend
-./mvnw -B verify        # tests + JaCoCo report
+./mvnw -B verify        # tests
 ./mvnw -B test          # tests only
 ```
 
@@ -62,8 +62,8 @@ npm test                # vitest
 
 ## CI
 
-GitHub Actions runs `./mvnw -B verify` (backend) and `npm ci && npm test` (frontend) on every push/PR. Live Archive/AniList tests are tagged and excluded.
+GitHub Actions runs `./mvnw -B verify` (backend) and `npm ci && npm test` (frontend) on every push/PR.
 
 ## Content policy
 
-Only personal files, Internet Archive items verified public domain, and AniList metadata. No scraping, no Tachiyomi extensions, no unlicensed sources. Official sites open in a new tab only.
+Personal files and locally stored content. The source catalog syncs extension indexes from the Suwayomi/tachiyomi-extension and keiyoushi GitHub repos; remote source fetching goes through a Cloudflare-solver client. You are responsible for only reading content you have the right to.

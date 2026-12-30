@@ -48,7 +48,7 @@ public class LocalSource implements Source {
         this.works = works;
         this.chapters = chapters;
         this.props = props;
-        this.root = props.getLibraryDir();
+        this.root = props.getLibraryDir().toAbsolutePath().normalize();
     }
 
     @Override
@@ -86,7 +86,7 @@ public class LocalSource implements Source {
                     .sorted(Comparator.comparing((Path p) -> p.getFileName().toString(), LocalSource::naturalCompare))
                     .forEach(this::registerSeries);
         } catch (IOException ex) {
-            throw new NotFoundException("Cannot read library directory " + root + ": " + ex.getMessage());
+            throw new NotFoundException("Cannot read library directory: " + ex.getMessage());
         }
     }
 
@@ -185,9 +185,16 @@ public class LocalSource implements Source {
         }
         try (ZipFile zip = new ZipFile(file.toFile())) {
             List<ZipEntry> images = new ArrayList<>();
+            long unpacked = 0;
+            int count = 0;
             for (var entry : Collections.list(zip.entries())) {
                 if (!safeEntry(entry.getName())) {
                     throw new NotFoundException("Unsafe zip entry " + entry.getName());
+                }
+                unpacked += entry.getSize();
+                count++;
+                if (count > props.getMaxZipEntries() || unpacked > props.getMaxUnpackedMb() * 1024L * 1024L) {
+                    throw new NotFoundException("Zip exceeds entry or size limits");
                 }
                 if (isImage(entry.getName())) {
                     images.add(entry);
@@ -195,16 +202,18 @@ public class LocalSource implements Source {
             }
             images.sort(Comparator.comparing(ZipEntry::getName, LocalSource::naturalCompare));
             if (index < 0 || index >= images.size()) {
-                throw new NotFoundException("Page " + index + " not found in " + file);
+                throw new NotFoundException("Page " + index + " not found in chapter " + chapterId);
             }
             ZipEntry entry = images.get(index);
             try (var in = zip.getInputStream(entry)) {
-                return in.readAllBytes();
+                // bounded read: shortcut: a single page above maxUnpackedMb is rejected whole, fine for image files
+                int cap = (int) Math.min(props.getMaxUnpackedMb() * 1024L * 1024L, Integer.MAX_VALUE - 1);
+                return in.readNBytes(cap);
             }
         } catch (NotFoundException ex) {
             throw ex;
         } catch (IOException ex) {
-            throw new NotFoundException("Cannot read page " + index + " from " + file + ": " + ex.getMessage());
+            throw new NotFoundException("Cannot read page " + index + ": " + ex.getMessage());
         }
     }
 
@@ -234,17 +243,17 @@ public class LocalSource implements Source {
             List<ZipEntry> entries = new ArrayList<>();
             for (var entry : Collections.list(zip.entries())) {
                 if (!safeEntry(entry.getName())) {
-                    throw new NotFoundException("Unsafe zip entry " + entry.getName() + " in " + file);
+                    throw new NotFoundException("Unsafe zip entry " + entry.getName());
                 }
                 entries.add(entry);
                 unpacked += entry.getSize();
                 count++;
             }
             if (count > props.getMaxZipEntries()) {
-                throw new NotFoundException("Too many zip entries in " + file);
+                throw new NotFoundException("Too many zip entries");
             }
             if (unpacked > props.getMaxUnpackedMb() * 1024L * 1024L) {
-                throw new NotFoundException("Zip unpacked size too large in " + file);
+                throw new NotFoundException("Zip unpacked size too large");
             }
             entries.stream()
                     .filter(e -> isImage(e.getName()))
@@ -254,7 +263,7 @@ public class LocalSource implements Source {
         } catch (NotFoundException ex) {
             throw ex;
         } catch (IOException ex) {
-            throw new NotFoundException("Cannot read " + file + ": " + ex.getMessage());
+            throw new NotFoundException("Cannot read chapter file: " + ex.getMessage());
         }
         return pages;
     }
@@ -267,7 +276,7 @@ public class LocalSource implements Source {
                 pages.add(new Source.PageRef(i, "/chapters/" + chapterId + "/pages/" + i));
             }
         } catch (IOException ex) {
-            throw new NotFoundException("Cannot read PDF " + file + ": " + ex.getMessage());
+            throw new NotFoundException("Cannot read PDF: " + ex.getMessage());
         }
         return pages;
     }
@@ -276,7 +285,7 @@ public class LocalSource implements Source {
         try (PDDocument doc = Loader.loadPDF(Files.readAllBytes(file))) {
             int count = doc.getNumberOfPages();
             if (index < 0 || index >= count) {
-                throw new NotFoundException("PDF page " + index + " not found in " + file);
+                throw new NotFoundException("PDF page " + index + " not found");
             }
             BufferedImage img = new PDFRenderer(doc).renderImage(index, 1.0f);
             try (var out = new ByteArrayOutputStream()) {
@@ -286,7 +295,7 @@ public class LocalSource implements Source {
         } catch (NotFoundException ex) {
             throw ex;
         } catch (IOException ex) {
-            throw new NotFoundException("Cannot render PDF page " + index + " from " + file + ": " + ex.getMessage());
+            throw new NotFoundException("Cannot render PDF page " + index + ": " + ex.getMessage());
         }
     }
 
@@ -357,8 +366,8 @@ public class LocalSource implements Source {
 
     private void validateInside(Path file) {
         Path target = file.toAbsolutePath().normalize();
-        if (!target.startsWith(root.normalize())) {
-            throw new NotFoundException("File escapes library root: " + file);
+        if (!target.startsWith(root)) {
+            throw new NotFoundException("File escapes library root");
         }
     }
 }

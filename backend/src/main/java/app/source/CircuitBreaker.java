@@ -6,7 +6,8 @@ import java.time.Instant;
 
 /**
  * Per-source circuit breaker: 3 consecutive failures mark the source degraded for
- * 10 minutes, after which exactly one probe request is allowed. Thread-safe.
+ * 10 minutes, after which exactly one probe request is allowed (half-open) until
+ * it succeeds or fails. Thread-safe.
  */
 public class CircuitBreaker {
 
@@ -15,30 +16,33 @@ public class CircuitBreaker {
 
     private int failures;
     private Instant degradedUntil = Instant.MIN;
-    private boolean probing;
+    private boolean probeInFlight;
 
     public synchronized void before() {
         Instant now = Instant.now();
         if (now.isBefore(degradedUntil)) {
             throw new UpstreamFailedException("source degraded");
         }
-        if (now.isAfter(degradedUntil) && probing) {
-            // The probe request is allowed through exactly once.
-            probing = false;
+        if (failures >= FAILURE_LIMIT) {
+            // half-open: exactly one probe until it succeeds or fails
+            if (probeInFlight) {
+                throw new UpstreamFailedException("probe already in flight");
+            }
+            probeInFlight = true;
         }
     }
 
     public synchronized void recordFailure() {
         failures++;
-        if (probing || failures >= FAILURE_LIMIT) {
+        probeInFlight = false;
+        if (failures >= FAILURE_LIMIT) {
             degradedUntil = Instant.now().plusSeconds(DEGRADED_MINUTES * 60);
-            probing = false;
         }
     }
 
     public synchronized void recordSuccess() {
         failures = 0;
-        probing = false;
+        probeInFlight = false;
         degradedUntil = Instant.MIN;
     }
 
@@ -51,10 +55,11 @@ public class CircuitBreaker {
     }
 
     /**
-     * Test-only: allow the next {@link #before()} as a single probe.
+     * Test-only: move straight to half-open so the next {@link #before()} is a single probe.
      */
     synchronized void allowProbe() {
-        probing = true;
+        probeInFlight = false;
         degradedUntil = Instant.MIN;
+        failures = FAILURE_LIMIT;
     }
 }

@@ -5,12 +5,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -25,29 +25,31 @@ import app.source.model.SyncRunEntity;
 
 /**
  * Syncs sources from both extension indexes on startup and on a schedule
- * (SYNC_INTERVAL_MINUTES, default 60). Every entry from both indexes is
+ * (manga.source.sync-interval-minutes, default 60). Every entry from both indexes is
  * registered -- no filtering or whitelist. Sources missing from an index are
  * marked inactive, never hard-deleted. Raw index JSON is cached to disk so the
  * app still starts when GitHub is unreachable (served from cache, logged stale).
  * <p>
- * Format assumption: both index.min.json files publish
- * {@code {"langs": {"<lang>": [{"id", "name", "baseUrl", ...}]}}}. Unknown fields
- * are ignored; sources without an id are skipped with a warning.
+ * Format: both index.json files publish
+ * {@code {"extensionList": {"extensions": [{"sources": [{"id", "name", "language", "homeUrl"}]}]}}}.
+ * Unknown fields are ignored; sources without an id or name are skipped with a warning.
  */
 @Component
 public class IndexFetcher implements CommandLineRunner {
 
     private static final List<String> INDEXES = List.of(
-            "https://raw.githubusercontent.com/Suwayomi/tachiyomi-extension/repo/index.min.json",
-            "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json");
+            "https://raw.githubusercontent.com/Suwayomi/tachiyomi-extension/repo/index.json",
+            "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json");
 
     private final IndexHttp http;
     private final SourceRepository sources;
     private final SyncRunRepository runs;
     private final SourceProperties props;
-    private final JSONParser parser = new JSONParser();
 
-    private SyncRunEntity lastRun;
+    // Spring property (not System.getProperty) so Spring tests can disable it
+    // via @SpringBootTest(properties = "manga.source.sync-on-startup=false")
+    @org.springframework.beans.factory.annotation.Value("${manga.source.sync-on-startup:true}")
+    private boolean syncOnStartup;
 
     public IndexFetcher(IndexHttp http, SourceRepository sources, SyncRunRepository runs,
                         SourceProperties props) {
@@ -59,19 +61,29 @@ public class IndexFetcher implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        if (!"true".equalsIgnoreCase(System.getProperty("manga.source.sync-on-startup", "true"))) {
+        if (!syncOnStartup) {
             return;
         }
         sync();
     }
 
     /**
-     * Manual sync trigger (also used by {@code POST /admin/sync}).
+     * Sync trigger: on the configured schedule and via {@code POST /admin/sync}.
      */
+    /** Scheduled trigger honours the same switch as startup so tests with
+     *  sync-on-startup=false never hit live GitHub. */
+    @Scheduled(fixedDelayString = "${manga.source.sync-interval-minutes:60}", timeUnit = TimeUnit.MINUTES)
+    public void scheduledSync() {
+        if (syncOnStartup) {
+            sync();
+        }
+    }
+
     public SyncRunEntity sync() {
         SyncRunEntity run = new SyncRunEntity();
         run.setStartedAt(Instant.now());
         List<SourceDto> merged = new ArrayList<>();
+        Set<String> unavailableOrigins = new TreeSet<>();
         for (String url : INDEXES) {
             String origin = origin(url);
             byte[] bytes = fetchWithRetry(url);
@@ -79,12 +91,20 @@ public class IndexFetcher implements CommandLineRunner {
                 bytes = readCache(origin);
                 if (bytes == null) {
                     run.setError(append(run.getError(), origin + " unavailable"));
+                    unavailableOrigins.add(origin);
                     continue;
                 }
                 System.out.println("IndexFetcher: serving stale cache for " + origin);
             }
+            List<SourceDto> dtos = parse(bytes, origin);
+            if (dtos == null) {
+                // don't cache corrupt bytes over the last good cache file
+                run.setError(append(run.getError(), origin + " unparseable index"));
+                unavailableOrigins.add(origin);
+                continue;
+            }
             writeCache(origin, bytes);
-            merged.addAll(parse(bytes, origin));
+            merged.addAll(dtos);
         }
 
         Map<String, SourceDto> byId = new LinkedHashMap<>();
@@ -110,6 +130,7 @@ public class IndexFetcher implements CommandLineRunner {
             }
             entity.setName(dto.name());
             entity.setLang(dto.lang());
+            entity.setType(dto.type());
             entity.setBaseUrl(dto.baseUrl());
             entity.setIndexOrigin(dto.indexOrigin());
             entity.setLastSeen(now);
@@ -119,6 +140,11 @@ public class IndexFetcher implements CommandLineRunner {
         }
         int removed = 0;
         for (SourceEntity active : sources.findByActiveTrue()) {
+            // never deactivate sources just because their index fetch failed this run
+            if (active.getIndexOrigin() != null
+                    && unavailableOrigins.contains(active.getIndexOrigin())) {
+                continue;
+            }
             if (!seen.contains(active.getId())) {
                 active.setIsActive(false);
                 sources.save(active);
@@ -130,7 +156,6 @@ public class IndexFetcher implements CommandLineRunner {
         run.setSourcesRemoved(removed);
         run.setError(conflicts > 0 ? (run.getError() == null ? "conflicts: " + conflicts : run.getError() + "; conflicts: " + conflicts) : run.getError());
         runs.save(run);
-        lastRun = run;
         System.out.println("IndexFetcher: sync complete added=" + added + " removed=" + removed + " conflicts=" + conflicts);
         return run;
     }
@@ -154,27 +179,36 @@ public class IndexFetcher implements CommandLineRunner {
         try { Thread.sleep(millis); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
     }
 
+    /**
+     * Parses an index; returns null when the bytes are unparseable so the
+     * caller treats that origin as unavailable (and keeps its cache and
+     * sources intact).
+     */
     private List<SourceDto> parse(byte[] bytes, String origin) {
         try {
-            Object root = parser.parse(bytes);
+            Object root = new JSONParser().parse(bytes);
             if (!(root instanceof JSONObject)) {
                 throw new IllegalArgumentException("index is not a JSON object");
             }
             JSONObject object = (JSONObject) root;
-            Object langsObj = object.get("langs");
-            if (!(langsObj instanceof JSONObject)) {
-                throw new IllegalArgumentException("missing langs object");
+            Object extListObj = object.get("extensionList");
+            if (!(extListObj instanceof JSONObject)) {
+                throw new IllegalArgumentException("missing extensionList object");
             }
-            JSONObject langs = (JSONObject) langsObj;
+            Object extsObj = ((JSONObject) extListObj).get("extensions");
+            if (!(extsObj instanceof JSONArray)) {
+                throw new IllegalArgumentException("missing extensionList.extensions array");
+            }
             List<SourceDto> out = new ArrayList<>();
-            for (Object langKey : langs.keySet()) {
-                String lang = String.valueOf(langKey);
-                Object entriesObj = langs.get(langKey);
-                if (!(entriesObj instanceof JSONArray)) {
-                    System.out.println("IndexFetcher: skipping non-array entries for " + lang + " from " + origin);
+            for (Object extObj : (JSONArray) extsObj) {
+                if (!(extObj instanceof JSONObject)) {
                     continue;
                 }
-                for (Object entryObj : (JSONArray) entriesObj) {
+                Object sourcesObj = ((JSONObject) extObj).get("sources");
+                if (!(sourcesObj instanceof JSONArray)) {
+                    continue;
+                }
+                for (Object entryObj : (JSONArray) sourcesObj) {
                     if (!(entryObj instanceof JSONObject)) {
                         continue;
                     }
@@ -185,13 +219,14 @@ public class IndexFetcher implements CommandLineRunner {
                         System.out.println("IndexFetcher: skipping source with empty id or name from " + origin);
                         continue;
                     }
-                    out.add(new SourceDto(id, name, node.getAsString("baseUrl"), lang, origin));
+                    out.add(new SourceDto(id, name, node.getAsString("homeUrl"),
+                            node.getAsString("language"), origin, "tachiyomi"));
                 }
             }
             return out;
         } catch (Exception ex) {
             System.out.println("IndexFetcher: unparseable index from " + origin + ": " + ex.getMessage());
-            return List.of();
+            return null;
         }
     }
 
@@ -225,13 +260,17 @@ public class IndexFetcher implements CommandLineRunner {
         return current == null ? addition : current + "; " + addition;
     }
 
+    /** Host plus first path segment, so two indexes on the same host get
+     *  distinct cache files and distinct unavailable-origin keys. */
     private static String origin(String url) {
         try {
-            return new java.net.URI(url).getHost();
+            java.net.URI uri = new java.net.URI(url);
+            String[] parts = uri.getPath() == null ? new String[0] : uri.getPath().split("/");
+            return parts.length > 1 ? uri.getHost() + "/" + parts[1] : uri.getHost();
         } catch (Exception ex) {
             return "unknown";
         }
     }
 
-    private record SourceDto(String id, String name, String baseUrl, String lang, String indexOrigin) {}
+    private record SourceDto(String id, String name, String baseUrl, String lang, String indexOrigin, String type) {}
 }

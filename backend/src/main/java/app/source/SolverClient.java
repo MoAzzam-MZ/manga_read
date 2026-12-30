@@ -23,14 +23,15 @@ import net.minidev.json.parser.JSONParser;
 @Component
 public class SolverClient {
 
+    // narrow markers only: a bare "cloudflare" substring matches ordinary pages
+    // that merely load cdnjs.cloudflare.com assets
     private static final List<String> CLOUDFLARE_MARKERS = List.of(
-            "Just a moment", "cloudflare", "captcha", "Attention Required",
-            "challenge-platform", "Verify you are human");
+            "Just a moment", "attention required", "challenge-platform",
+            "verify you are human", "/cdn-cgi/");
 
     private final HttpClient http;
     private final Duration timeout;
     private final URI solverUrl;
-    private final JSONParser parser = new JSONParser();
 
     public SolverClient(SourceProperties props) {
         this.http = HttpClient.newBuilder()
@@ -48,7 +49,10 @@ public class SolverClient {
     public String fetch(String url) {
         try {
             String body = get(url);
-            if (isChallenge(body) && solverUrl != null) {
+            if (isChallenge(body)) {
+                if (solverUrl == null) {
+                    throw new UpstreamFailedException("Cloudflare challenge at " + url + " and no solver configured");
+                }
                 body = solve(url);
             }
             return body;
@@ -62,17 +66,14 @@ public class SolverClient {
         }
     }
 
-    /**
-     * Fetch with a challenge-aware wrapper used by RemoteSource: the adapter's
-     * callable runs under the same timeout/solver policy.
-     */
-    public <T> T wrap(String sourceId, ThrowingSupplier<T> op) {
-        throw new UnsupportedOperationException("use SolverClient.fetch for HTTP; adapters call fetch directly");
-    }
-
     private String get(String url) throws Exception {
+        URI uri = URI.create(url);
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            throw new UpstreamFailedException("Refusing non-HTTP(S) URL: " + url);
+        }
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
+                .uri(uri)
                 .timeout(timeout)
                 .header("User-Agent", "manga-reader/0.1.0")
                 .GET()
@@ -86,16 +87,17 @@ public class SolverClient {
 
     private String solve(String url) {
         try {
-            String payload = """
-                    {"cmd":"request.get","url":"%s"}""".formatted(url);
+            JSONObject payload = new JSONObject();
+            payload.put("cmd", "request.get");
+            payload.put("url", url);
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(solverUrl)
                     .timeout(Duration.ofMinutes(2))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(payload))
+                    .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
                     .build();
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-            JSONObject tree = (JSONObject) parser.parse(response.body());
+            JSONObject tree = (JSONObject) new JSONParser().parse(response.body());
             String status = tree.getAsString("status");
             if (!"ok".equals(status)) {
                 throw new UpstreamFailedException("FlareSolverr returned status " + status);
@@ -116,10 +118,5 @@ public class SolverClient {
         }
         String lower = html.toLowerCase();
         return CLOUDFLARE_MARKERS.stream().anyMatch(marker -> lower.contains(marker.toLowerCase()));
-    }
-
-    @FunctionalInterface
-    interface ThrowingSupplier<T> {
-        T get() throws Exception;
     }
 }

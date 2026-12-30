@@ -1,5 +1,6 @@
 package app.source;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -38,9 +39,10 @@ import app.source.model.SyncRunEntity;
  */
 class IndexFetcherTest {
 
-    private static final String INDEX_1 = "https://raw.githubusercontent.com/Suwayomi/tachiyomi-extension/repo/index.min.json";
-    private static final String INDEX_2 = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json";
-    private static final String ORIGIN = "raw.githubusercontent.com";
+    private static final String INDEX_1 = "https://raw.githubusercontent.com/Suwayomi/tachiyomi-extension/repo/index.json";
+    private static final String INDEX_2 = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json";
+    private static final String ORIGIN_1 = "raw.githubusercontent.com/Suwayomi";
+    private static final String ORIGIN_2 = "raw.githubusercontent.com/keiyoushi";
 
     @TempDir
     private Path tempDir;
@@ -76,7 +78,7 @@ class IndexFetcherTest {
 
     private Path cacheFile() {
         return tempDir.resolve("index-cache")
-                .resolve(ORIGIN.replaceAll("[^a-zA-Z0-9.-]", "_") + ".json");
+                .resolve(ORIGIN_1.replaceAll("[^a-zA-Z0-9.-]", "_") + ".json");
     }
 
     // 1. Full ingestion: parse fixture index across langs -> SourceDto fields correct.
@@ -84,11 +86,11 @@ class IndexFetcherTest {
     void fullIngestionParsesAllLanguagesAndIndexes() throws Exception {
         FakeIndexHttp http = new FakeIndexHttp()
                 .put(INDEX_1, index("""
-                        {"langs":{"en":[{"id":"s1","name":"One","baseUrl":"https://one"},
-                                        {"id":"s2","name":"Two","baseUrl":"https://two"}]}}
+                        {"extensionList":{"extensions":[{"name":"Ext","sources":[{"language":"en","id":"s1","name":"One","homeUrl":"https://one"},
+                                        {"language":"en","id":"s2","name":"Two","homeUrl":"https://two"}]}]}}
                         """))
                 .put(INDEX_2, index("""
-                        {"langs":{"es":[{"id":"s3","name":"Tres","baseUrl":"https://tres"}]}}
+                        {"extensionList":{"extensions":[{"name":"Ext","sources":[{"language":"es","id":"s3","name":"Tres","homeUrl":"https://tres"}]}]}}
                         """));
         FakeSourceRepository sources = new FakeSourceRepository();
         FakeSyncRunRepository runs = new FakeSyncRunRepository();
@@ -99,7 +101,8 @@ class IndexFetcherTest {
         assertEquals("One", one.getName());
         assertEquals("https://one", one.getBaseUrl());
         assertEquals("en", one.getLang());
-        assertEquals(ORIGIN, one.getIndexOrigin());
+        assertEquals(ORIGIN_1, one.getIndexOrigin());
+        assertEquals("tachiyomi", one.getType());
         assertTrue(one.getIsActive());
         assertNotNull(one.getFirstSeen());
         assertNotNull(one.getLastSeen());
@@ -123,10 +126,10 @@ class IndexFetcherTest {
     void duplicateIdAcrossIndexesLaterIndexWins() throws Exception {
         FakeIndexHttp http = new FakeIndexHttp()
                 .put(INDEX_1, index("""
-                        {"langs":{"en":[{"id":"s1","name":"One","baseUrl":"https://one"}]}}
+                        {"extensionList":{"extensions":[{"name":"Ext","sources":[{"language":"en","id":"s1","name":"One","homeUrl":"https://one"}]}]}}
                         """))
                 .put(INDEX_2, index("""
-                        {"langs":{"en":[{"id":"s1","name":"Uno","baseUrl":"https://uno"}]}}
+                        {"extensionList":{"extensions":[{"name":"Ext","sources":[{"language":"en","id":"s1","name":"Uno","homeUrl":"https://uno"}]}]}}
                         """));
         FakeSourceRepository sources = new FakeSourceRepository();
         FakeSyncRunRepository runs = new FakeSyncRunRepository();
@@ -147,10 +150,10 @@ class IndexFetcherTest {
     void duplicateIdWithDifferentNameLogsWarning() throws Exception {
         FakeIndexHttp http = new FakeIndexHttp()
                 .put(INDEX_1, index("""
-                        {"langs":{"en":[{"id":"s1","name":"One","baseUrl":"https://one"}]}}
+                        {"extensionList":{"extensions":[{"name":"Ext","sources":[{"language":"en","id":"s1","name":"One","homeUrl":"https://one"}]}]}}
                         """))
                 .put(INDEX_2, index("""
-                        {"langs":{"en":[{"id":"s1","name":"Uno","baseUrl":"https://uno"}]}}
+                        {"extensionList":{"extensions":[{"name":"Ext","sources":[{"language":"en","id":"s1","name":"Uno","homeUrl":"https://uno"}]}]}}
                         """));
         FakeSourceRepository sources = new FakeSourceRepository();
 
@@ -173,7 +176,7 @@ class IndexFetcherTest {
 
         FakeIndexHttp http = new FakeIndexHttp()
                 .put(INDEX_1, index("""
-                        {"langs":{"en":[{"id":"s1","name":"One","baseUrl":"https://one"}]}}
+                        {"extensionList":{"extensions":[{"name":"Ext","sources":[{"language":"en","id":"s1","name":"One","homeUrl":"https://one"}]}]}}
                         """));
 
         SyncRunEntity run = new IndexFetcher(http, sources, new FakeSyncRunRepository(), props()).sync();
@@ -189,7 +192,7 @@ class IndexFetcherTest {
     void nullFetchFallsBackToCachedIndex() throws Exception {
         Files.createDirectories(tempDir.resolve("index-cache"));
         Files.write(cacheFile(), index("""
-                {"langs":{"en":[{"id":"s9","name":"Cached","baseUrl":"https://cached"}]}}
+                {"extensionList":{"extensions":[{"name":"Ext","sources":[{"language":"en","id":"s9","name":"Cached","homeUrl":"https://cached"}]}]}}
                 """));
 
         FakeIndexHttp http = new FakeIndexHttp().put(INDEX_1, null);
@@ -200,7 +203,7 @@ class IndexFetcherTest {
         SourceEntity s9 = sources.findById("s9").orElseThrow();
         assertEquals("Cached", s9.getName());
         assertEquals("https://cached", s9.getBaseUrl());
-        assertTrue(log().contains("IndexFetcher: serving stale cache for " + ORIGIN));
+        assertTrue(log().contains("IndexFetcher: serving stale cache for " + ORIGIN_1));
     }
 
     // 6. 500/timeout handling: fetchWithRetry retries 3 times with backoff then returns null,
@@ -216,8 +219,85 @@ class IndexFetcherTest {
         assertEquals(3, http.callsFor(INDEX_1));
         assertEquals(0, sources.size());
         assertNotNull(run.getError());
-        assertTrue(run.getError().contains(ORIGIN + " unavailable"));
+        assertTrue(run.getError().contains(ORIGIN_1 + " unavailable"));
         assertTrue(log().contains("giving up on " + INDEX_1));
+    }
+
+    // 7. One origin unavailable, the other fine: sources from the failed
+    //    origin survive; stale sources from the working origin still deactivate.
+    @Test
+    void sourcesFromUnavailableOriginSurviveOtherStaleSourcesDeactivate() throws Exception {
+        FakeSourceRepository sources = new FakeSourceRepository();
+        sources.save(activeSource("a1", ORIGIN_1));
+        sources.save(activeSource("a2", ORIGIN_2));
+        sources.save(activeSource("a3", ORIGIN_2)); // stale: ORIGIN_2 works but omits a3
+
+        FakeIndexHttp http = new FakeIndexHttp()
+                .fails(INDEX_1)
+                .put(INDEX_2, index("""
+                        {"extensionList":{"extensions":[{"name":"Ext","sources":[{"language":"en","id":"a2","name":"A2","homeUrl":"https://a2"}]}]}}
+                        """));
+
+        SyncRunEntity run = new IndexFetcher(http, sources, new FakeSyncRunRepository(), props()).sync();
+
+        // a1 is from the unavailable origin -> kept active
+        assertTrue(sources.findById("a1").orElseThrow().getIsActive());
+        // a2 was in the working index -> refreshed active
+        assertTrue(sources.findById("a2").orElseThrow().getIsActive());
+        // a3 is stale on the working origin -> deactivated
+        assertFalse(sources.findById("a3").orElseThrow().getIsActive());
+        assertEquals(1, run.getSourcesRemoved());
+        assertNotNull(run.getError());
+        assertTrue(run.getError().contains(ORIGIN_1 + " unavailable"));
+    }
+
+    // 7b. Null indexOrigin is not shielded by the unavailable-origin guard.
+    @Test
+    void nullOriginSourceIsNotShieldedByUnavailableOriginGuard() throws Exception {
+        FakeSourceRepository sources = new FakeSourceRepository();
+        sources.save(activeSource("a2", null));
+
+        FakeIndexHttp http = new FakeIndexHttp().fails(INDEX_1).fails(INDEX_2);
+
+        SyncRunEntity run = new IndexFetcher(http, sources, new FakeSyncRunRepository(), props()).sync();
+
+        assertFalse(sources.findById("a2").orElseThrow().getIsActive());
+        assertEquals(1, run.getSourcesRemoved());
+    }
+
+    // 8. Corrupt index: sources from that origin survive and the last good
+    //    cache file is not overwritten.
+    @Test
+    void unparseableIndexDoesNotDeactivateSourcesOrOverwriteCache() throws Exception {
+        Files.createDirectories(tempDir.resolve("index-cache"));
+        byte[] goodCache = index("""
+                {"extensionList":{"extensions":[{"name":"Ext","sources":[{"language":"en","id":"cached","name":"Cached","homeUrl":"https://cached"}]}]}}
+                """);
+        Files.write(cacheFile(), goodCache);
+
+        FakeSourceRepository sources = new FakeSourceRepository();
+        sources.save(activeSource("a1", ORIGIN_1));
+
+        FakeIndexHttp http = new FakeIndexHttp()
+                .put(INDEX_1, "not json at all".getBytes(StandardCharsets.UTF_8))
+                .fails(INDEX_2);
+
+        SyncRunEntity run = new IndexFetcher(http, sources, new FakeSyncRunRepository(), props()).sync();
+
+        assertTrue(sources.findById("a1").orElseThrow().getIsActive());
+        assertTrue(run.getError().contains(ORIGIN_1 + " unparseable index"));
+        assertArrayEquals(goodCache, Files.readAllBytes(cacheFile()));
+    }
+
+    private static SourceEntity activeSource(String id, String indexOrigin) {
+        SourceEntity entity = new SourceEntity();
+        entity.setId(id);
+        entity.setName(id);
+        entity.setBaseUrl("https://" + id);
+        entity.setLang("en");
+        entity.setIndexOrigin(indexOrigin);
+        entity.setIsActive(true);
+        return entity;
     }
 
     /* ---------------------------------------------------------------- fakes */

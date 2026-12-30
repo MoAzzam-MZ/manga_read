@@ -8,7 +8,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -32,7 +31,6 @@ import java.util.List;
  * </ul>
  */
 @RestController
-@RequestMapping("/sources")
 public class SourceController {
 
     private final SourceRegistry registry;
@@ -46,7 +44,7 @@ public class SourceController {
         this.chapters = chapters;
     }
 
-    @GetMapping
+    @GetMapping("/sources")
     public Object list(@RequestParam(required = false) Integer page,
                        @RequestParam(required = false) Integer size,
                        @RequestParam(required = false) String lang,
@@ -63,7 +61,7 @@ public class SourceController {
         return registry.all();
     }
 
-    @GetMapping("/{sourceId}/search")
+    @GetMapping("/sources/{sourceId}/search")
     public Page<Source.WorkSummary> search(@PathVariable String sourceId,
                                            @RequestParam(required = false, defaultValue = "") String q,
                                            @RequestParam(defaultValue = "0") int page,
@@ -71,23 +69,23 @@ public class SourceController {
         return registry.get(sourceId).search(q, page, size);
     }
 
-    @GetMapping("/{sourceId}/works/{workId}")
+    @GetMapping("/sources/{sourceId}/works/{workId}")
     public Source.WorkDetails detailsForSource(@PathVariable String sourceId, @PathVariable Long workId) {
         return registry.get(sourceId).details(String.valueOf(workId));
     }
 
-    @GetMapping("/{sourceId}/works/{workId}/chapters")
+    @GetMapping("/sources/{sourceId}/works/{workId}/chapters")
     public List<Source.ChapterSummary> chaptersForSource(@PathVariable String sourceId,
                                                          @PathVariable Long workId) {
         return registry.get(sourceId).chapters(String.valueOf(workId));
     }
 
-    @GetMapping("/{sourceId}/chapters/{chapterId}/pages")
+    @GetMapping("/sources/{sourceId}/chapters/{chapterId}/pages")
     public List<Source.PageRef> pagesForSource(@PathVariable String sourceId, @PathVariable Long chapterId) {
         return registry.get(sourceId).pages(String.valueOf(chapterId));
     }
 
-    @GetMapping("/{sourceId}/chapters/{chapterId}/pages/{index}")
+    @GetMapping("/sources/{sourceId}/chapters/{chapterId}/pages/{index}")
     public ResponseEntity<byte[]> pageForSource(@PathVariable String sourceId, @PathVariable Long chapterId,
                                                 @PathVariable int index, HttpServletRequest request) {
         return pageResponse(registry.get(sourceId), chapterId, index, request);

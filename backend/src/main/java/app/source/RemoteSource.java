@@ -5,7 +5,6 @@ import app.common.exceptions.UpstreamTimeoutException;
 
 import java.util.List;
 import java.util.concurrent.Callable;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -22,6 +21,17 @@ public class RemoteSource implements Source {
     private final SourceAdapter adapter;
     private final CircuitBreaker breaker;
     private final long timeoutMillis;
+
+    // shared bounded daemon pool: per-call executors' close() would block the
+    // request thread past the timeout if the adapter ignores interrupts.
+    // shortcut: a full pool of hung interrupt-ignoring adapters stalls all
+    // sources until restart -- switch to a per-source pool if that ever bites
+    private static final java.util.concurrent.ExecutorService POOL =
+            java.util.concurrent.Executors.newFixedThreadPool(16, r -> {
+                Thread t = new Thread(r);
+                t.setDaemon(true);
+                return t;
+            });
 
     public RemoteSource(String id, String type, SourceAdapter adapter, CircuitBreaker breaker,
                         long timeoutMillis) {
@@ -74,29 +84,27 @@ public class RemoteSource implements Source {
 
     private <T> T call(Callable<T> op) {
         breaker.before();
-        try (var pool = Executors.newSingleThreadExecutor()) {
-            Future<T> future = pool.submit(op::call);
-            try {
-                T result = future.get(timeoutMillis, TimeUnit.MILLISECONDS);
-                breaker.recordSuccess();
-                return result;
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                future.cancel(true);
-                breaker.recordFailure();
-                throw new UpstreamTimeoutException("Source " + id + " interrupted");
-            } catch (TimeoutException ex) {
-                future.cancel(true);
-                breaker.recordFailure();
-                throw new UpstreamTimeoutException("Source " + id + " timed out after " + timeoutMillis + "ms");
-            } catch (java.util.concurrent.ExecutionException ex) {
-                breaker.recordFailure();
-                Throwable cause = ex.getCause();
-                if (cause instanceof RuntimeException runtime) {
-                    throw runtime;
-                }
-                throw new UpstreamFailedException("Source " + id + " failed: " + cause.getMessage());
+        Future<T> future = POOL.submit(op::call);
+        try {
+            T result = future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            breaker.recordSuccess();
+            return result;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            future.cancel(true);
+            breaker.recordFailure();
+            throw new UpstreamTimeoutException("Source " + id + " interrupted");
+        } catch (TimeoutException ex) {
+            future.cancel(true);
+            breaker.recordFailure();
+            throw new UpstreamTimeoutException("Source " + id + " timed out after " + timeoutMillis + "ms");
+        } catch (java.util.concurrent.ExecutionException ex) {
+            breaker.recordFailure();
+            Throwable cause = ex.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
             }
+            throw new UpstreamFailedException("Source " + id + " failed: " + cause.getMessage());
         }
     }
 }

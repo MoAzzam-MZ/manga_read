@@ -48,8 +48,18 @@ class CircuitBreakerTest {
         CircuitBreaker breaker = new CircuitBreaker();
         breaker.trip();
         breaker.allowProbe();
-        // probe goes through; after it, degradedUntil is Instant.MIN so breaker is not degraded
+        // half-open: the probe goes through, further requests are rejected until it reports
         assertDoesNotThrow(breaker::before);
+        assertThrows(UpstreamFailedException.class, breaker::before);
+    }
+
+    @Test
+    void probeSuccessClosesBreaker() {
+        CircuitBreaker breaker = new CircuitBreaker();
+        breaker.trip();
+        breaker.allowProbe();
+        assertDoesNotThrow(breaker::before);
+        breaker.recordSuccess();
         assertDoesNotThrow(breaker::before);
     }
 

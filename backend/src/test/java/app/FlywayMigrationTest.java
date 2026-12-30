@@ -13,7 +13,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-@SpringBootTest
+@SpringBootTest(properties = "manga.source.sync-on-startup=false")
 @Testcontainers
 class FlywayMigrationTest {
 
@@ -39,7 +39,7 @@ class FlywayMigrationTest {
             var actual = tables(conn);
             System.out.println("Tables in public schema: " + actual);
             assertThat(actual).contains("users", "works", "chapters", "categories",
-                    "library_entries", "progress", "settings");
+                    "library_entries", "progress", "settings", "sources", "sync_runs");
         }
     }
 
@@ -52,17 +52,6 @@ class FlywayMigrationTest {
                 set.add(rs.getString(1));
             }
             return set;
-        }
-    }
-
-    private boolean tableExists(java.sql.Connection conn, String name) throws Exception {
-        try (var ps = conn.prepareStatement(
-                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public' AND table_name=?")) {
-            ps.setString(1, name);
-            try (var rs = ps.executeQuery()) {
-                rs.next();
-                return rs.getInt(1) == 1;
-            }
         }
     }
 }
