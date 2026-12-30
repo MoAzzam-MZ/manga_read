@@ -40,8 +40,22 @@ export default function Read() {
 
   const loading = useRef(new Set<number>());
   const touchX = useRef<number | null>(null);
-  const latest = useRef({ index: 0, completed: false });
-  latest.current = { index, completed };
+  const latest = useRef({ index: 0, completed: false, loaded: false, pageCount: 0 });
+  const savedRef = useRef<string>("");
+  const blobUrls = useRef<string[]>([]);
+  const generation = useRef(0);
+  latest.current.index = index;
+  latest.current.completed = completed;
+  latest.current.pageCount = pages.length;
+
+  const revokeAllBlobs = useCallback(() => {
+    if (typeof URL.revokeObjectURL === "function") {
+      for (const u of blobUrls.current) {
+        URL.revokeObjectURL(u);
+      }
+    }
+    blobUrls.current = [];
+  }, []);
 
   const pageUrl = useCallback(
     (i: number) => `/api/v1/sources/${sourceId}/chapters/${chapterId}/pages/${i}`,
@@ -52,6 +66,7 @@ export default function Read() {
     async (i: number) => {
       if (i < 0) return;
       if (loading.current.has(i)) return;
+      const gen = generation.current;
       loading.current.add(i);
       const key = etagKey(sourceId, chapterId, i);
       const etag = readEtag(key);
@@ -60,6 +75,7 @@ export default function Read() {
           credentials: "include",
           headers: etag ? { "If-None-Match": etag } : {},
         });
+        if (gen !== generation.current) return;
         if (res.status === 304) {
           // Cached bytes are still valid; fall back to the URL so the browser
           // serves them from its own HTTP cache.
@@ -70,17 +86,48 @@ export default function Read() {
         const nextEtag = res.headers.get("ETag");
         if (nextEtag) writeEtag(key, nextEtag);
         const blob = await res.blob();
-        const src =
-          typeof URL.createObjectURL === "function" ? URL.createObjectURL(blob) : pageUrl(i);
-        setUrls((m) => ({ ...m, [i]: src }));
+        if (gen !== generation.current) return;
+        let src = pageUrl(i);
+        if (typeof URL.createObjectURL === "function") {
+          src = URL.createObjectURL(blob);
+          blobUrls.current.push(src);
+        }
+        setUrls((m) => {
+          const prev = m[i];
+          if (prev && prev !== src && prev.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
+            URL.revokeObjectURL(prev);
+            blobUrls.current = blobUrls.current.filter((u) => u !== prev);
+          }
+          return { ...m, [i]: src };
+        });
       } catch {
         // page load failures leave the page as a placeholder; navigation still works
       } finally {
-        loading.current.delete(i);
+        if (gen === generation.current) {
+          loading.current.delete(i);
+        }
       }
     },
     [sourceId, chapterId, pageUrl]
   );
+
+  // Reset state and revoke blob URLs on chapter transition / unmount.
+  useEffect(() => {
+    generation.current += 1;
+    loading.current.clear();
+    revokeAllBlobs();
+    setPages([]);
+    setIndex(0);
+    setCompleted(false);
+    setChapters([]);
+    setUrls({});
+    savedRef.current = "";
+    latest.current = { index: 0, completed: false, loaded: false, pageCount: 0 };
+    return () => {
+      generation.current += 1;
+      revokeAllBlobs();
+    };
+  }, [sourceId, chapterId, revokeAllBlobs]);
 
   // Load pages, resume at saved progress, and learn the sibling chapters.
   useEffect(() => {
@@ -97,9 +144,21 @@ export default function Read() {
           ? await progressRes.json()
           : { chapterId: Number(chapterId), pageIndex: 0, completed: false };
         if (cancelled) return;
+        const startIndex = Math.max(
+          0,
+          Math.min(progress.pageIndex ?? 0, Math.max(pageList.length - 1, 0))
+        );
+        const startCompleted = Boolean(progress.completed);
         setPages(pageList);
-        setCompleted(progress.completed);
-        setIndex(Math.max(0, Math.min(progress.pageIndex ?? 0, Math.max(pageList.length - 1, 0))));
+        setCompleted(startCompleted);
+        setIndex(startIndex);
+        latest.current = {
+          index: startIndex,
+          completed: startCompleted,
+          loaded: true,
+          pageCount: pageList.length,
+        };
+        savedRef.current = `${startIndex}:${startCompleted}`;
         const wid = progress.workId != null ? String(progress.workId) : null;
         if (wid) {
           const chRes = await request(`/v1/sources/${sourceId}/works/${wid}/chapters`);
@@ -127,9 +186,8 @@ export default function Read() {
   }, [pages, index, mode, loadPage]);
 
   // Debounced save (~1s) whenever the reading position changes.
-  const savedRef = useRef<string>("");
   useEffect(() => {
-    if (pages.length === 0) return;
+    if (!latest.current.loaded || pages.length === 0) return;
     const signature = `${index}:${completed}`;
     if (savedRef.current === signature) return;
     const timer = window.setTimeout(() => {
@@ -139,10 +197,11 @@ export default function Read() {
     return () => window.clearTimeout(timer);
   }, [sourceId, chapterId, index, completed, pages.length]);
 
-  // Flush on unload (and unmount) so nothing is lost on a tab close.
+  // Flush on unload (and unmount) only after initial load completed.
   useEffect(() => {
     const flush = () => {
-      const { index: i, completed: c } = latest.current;
+      const { index: i, completed: c, loaded, pageCount } = latest.current;
+      if (!loaded || pageCount === 0) return;
       const signature = `${i}:${c}`;
       if (savedRef.current === signature) return;
       savedRef.current = signature;
@@ -159,24 +218,33 @@ export default function Read() {
     const pos = chapters.findIndex((c) => c.id === chapterId);
     return pos >= 0 && pos + 1 < chapters.length ? chapters[pos + 1] : null;
   })();
+  const nextChapterRef = useRef<Chapter | null>(null);
+  nextChapterRef.current = nextChapter;
 
   const goNext = useCallback(() => {
-    if (pages.length === 0) return;
-    if (index < pages.length - 1) {
-      setIndex(index + 1);
+    const { index: cur, pageCount } = latest.current;
+    if (pageCount === 0) return;
+    if (cur < pageCount - 1) {
+      latest.current.index = cur + 1;
+      setIndex(cur + 1);
       return;
     }
+    latest.current.completed = true;
     setCompleted(true);
     savedRef.current = "";
-    void saveProgress(sourceId, chapterId, index, true);
-    if (nextChapter) {
-      navigate(`/read/${sourceId}/${nextChapter.id}`);
+    void saveProgress(sourceId, chapterId, cur, true);
+    if (nextChapterRef.current) {
+      navigate(`/read/${sourceId}/${nextChapterRef.current.id}`);
     }
-  }, [index, pages.length, nextChapter, navigate, sourceId, chapterId]);
+  }, [navigate, sourceId, chapterId]);
 
   const goPrev = useCallback(() => {
-    if (index > 0) setIndex(index - 1);
-  }, [index]);
+    const { index: cur } = latest.current;
+    if (cur > 0) {
+      latest.current.index = cur - 1;
+      setIndex(cur - 1);
+    }
+  }, []);
 
   // Keyboard: arrows follow reading direction, space advances.
   useEffect(() => {

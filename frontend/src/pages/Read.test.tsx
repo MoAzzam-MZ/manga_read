@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { setupServer } from "msw/node";
@@ -56,6 +56,7 @@ function renderReader() {
 
 describe("Read", () => {
   beforeEach(() => {
+    sessionStorage.clear();
     server.listen();
   });
 
@@ -63,6 +64,8 @@ describe("Read", () => {
     cleanup();
     server.resetHandlers();
     server.close();
+    vi.restoreAllMocks();
+    sessionStorage.clear();
   });
 
   it("renders the first page of the chapter", async () => {
@@ -156,5 +159,153 @@ describe("Read", () => {
     // in RTL the left arrow advances
     fireEvent.keyDown(window, { key: "ArrowLeft" });
     await waitFor(() => expect(screen.getByTestId("reader-index").textContent).toBe("1"));
+  });
+
+  it("flushes unsaved progress on beforeunload", async () => {
+    const progress = { pageIndex: 0, completed: false };
+    const puts: Array<{ pageIndex: number; completed: boolean }> = [];
+    server.use(
+      http.put("/api/v1/progress/local/9", async ({ request }) => {
+        const body = (await request.json()) as { pageIndex: number; completed: boolean };
+        puts.push(body);
+        progress.pageIndex = body.pageIndex;
+        return HttpResponse.json({ chapterId: 9, ...body });
+      }),
+      ...handlers(progress)
+    );
+    renderReader();
+    await screen.findByTestId("reader-page-0");
+    await waitFor(() => expect(screen.getByTestId("reader-total").textContent).toBe("5"));
+    await new Promise((r) => setTimeout(r, 20));
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await waitFor(() => expect(screen.getByTestId("reader-index").textContent).toBe("1"));
+    expect(puts).toHaveLength(0);
+
+    window.dispatchEvent(new Event("beforeunload"));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({ pageIndex: 1, completed: false });
+  });
+
+  it("does not flush progress on unmount before initial load completes", async () => {
+    const puts: Array<{ pageIndex: number; completed: boolean }> = [];
+    let releasePages!: () => void;
+    server.use(
+      http.get("/api/v1/sources/local/chapters/9/pages", async () => {
+        await new Promise<void>((resolve) => {
+          releasePages = resolve;
+        });
+        return HttpResponse.json(PAGES);
+      }),
+      http.put("/api/v1/progress/local/9", async ({ request }) => {
+        puts.push((await request.json()) as { pageIndex: number; completed: boolean });
+        return HttpResponse.json({ chapterId: 9, pageIndex: 0, completed: false });
+      }),
+      ...handlers({ pageIndex: 0, completed: false })
+    );
+
+    const view = renderReader();
+    view.unmount();
+    releasePages?.();
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(puts).toHaveLength(0);
+  });
+
+  it("preloads the current page and next two pages", async () => {
+    const requested: string[] = [];
+    server.use(
+      http.get("/api/v1/sources/local/chapters/9/pages/:index", ({ params }) => {
+        requested.push(String(params.index));
+        return new HttpResponse(PNG, {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }),
+      ...handlers({ pageIndex: 0, completed: false })
+    );
+
+    renderReader();
+    await screen.findByTestId("reader-page-0");
+
+    await waitFor(() => {
+      expect(requested).toContain("0");
+      expect(requested).toContain("1");
+      expect(requested).toContain("2");
+    });
+    expect(requested).not.toContain("3");
+    expect(requested).not.toContain("4");
+  });
+
+  it("navigates to next chapter on completion, resets state, and revokes blob URLs", async () => {
+    let createdCount = 0;
+    const revoked: string[] = [];
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => `blob:test-${++createdCount}`);
+    URL.revokeObjectURL = vi.fn((url: string) => {
+      revoked.push(url);
+    });
+
+    try {
+      server.use(
+        http.get("/api/v1/sources/local/chapters/10/pages", () =>
+          HttpResponse.json([{ index: 0, url: "/chapters/10/pages/0" }])
+        ),
+        http.get("/api/v1/progress/chapter/10", () =>
+          HttpResponse.json({ chapterId: 10, workId: 5, pageIndex: 0, completed: false })
+        ),
+        http.get("/api/v1/sources/local/chapters/10/pages/:index", () =>
+          new HttpResponse(PNG, {
+            status: 200,
+            headers: { "Content-Type": "image/png" },
+          })
+        ),
+        http.put("/api/v1/progress/local/10", async ({ request }) => {
+          const body = (await request.json()) as { pageIndex: number; completed: boolean };
+          return HttpResponse.json({ chapterId: 10, ...body });
+        }),
+        ...handlers({ pageIndex: 4, completed: false })
+      );
+
+      renderReader();
+      await screen.findByTestId("reader-page-4");
+      expect(screen.getByTestId("reader-index").textContent).toBe("4");
+      await waitFor(() => expect(createdCount).toBeGreaterThanOrEqual(1));
+
+      fireEvent.keyDown(window, { key: "ArrowRight" });
+
+      await waitFor(() => expect(screen.getByTestId("reader-total").textContent).toBe("1"));
+      expect(screen.getByTestId("reader-index").textContent).toBe("0");
+      expect(await screen.findByTestId("reader-page-0")).toBeTruthy();
+      expect(revoked.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
+
+  it("sends If-None-Match from cached ETag and handles 304 safely", async () => {
+    const receivedHeaders: Array<string | null> = [];
+    sessionStorage.setItem("etag:local:9:0", '"cached-etag-0"');
+    server.use(
+      http.get("/api/v1/sources/local/chapters/9/pages/:index", ({ params, request }) => {
+        if (params.index === "0") {
+          receivedHeaders.push(request.headers.get("If-None-Match"));
+          return new HttpResponse(null, { status: 304 });
+        }
+        return new HttpResponse(PNG, {
+          status: 200,
+          headers: { "Content-Type": "image/png", ETag: '"etag-other"' },
+        });
+      }),
+      ...handlers({ pageIndex: 0, completed: false })
+    );
+
+    renderReader();
+    const img = (await screen.findByTestId("reader-page-0")) as HTMLImageElement;
+
+    await waitFor(() => expect(receivedHeaders).toContain('"cached-etag-0"'));
+    expect(img.getAttribute("src")).toBe("/api/v1/sources/local/chapters/9/pages/0");
   });
 });
