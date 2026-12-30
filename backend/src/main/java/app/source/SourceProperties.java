@@ -20,6 +20,9 @@ public class SourceProperties {
     private int syncIntervalMinutes = 60;
     private int maxZipEntries = 2000;
     private long maxUnpackedMb = 1024;
+    private long maxPdfMb = 256;
+    private int maxPdfRenderSide = 8000;
+    private long maxResponseMb = 10;
     private Duration sourceTimeout = Duration.ofSeconds(30);
     private String solverUrl; // FlareSolverr endpoint, empty = Cloudflare sources fail cleanly
 
@@ -61,6 +64,30 @@ public class SourceProperties {
 
     public void setMaxUnpackedMb(long maxUnpackedMb) {
         this.maxUnpackedMb = maxUnpackedMb;
+    }
+
+    public long getMaxPdfMb() {
+        return maxPdfMb;
+    }
+
+    public void setMaxPdfMb(long maxPdfMb) {
+        this.maxPdfMb = maxPdfMb;
+    }
+
+    public int getMaxPdfRenderSide() {
+        return maxPdfRenderSide;
+    }
+
+    public void setMaxPdfRenderSide(int maxPdfRenderSide) {
+        this.maxPdfRenderSide = maxPdfRenderSide;
+    }
+
+    public long getMaxResponseMb() {
+        return maxResponseMb;
+    }
+
+    public void setMaxResponseMb(long maxResponseMb) {
+        this.maxResponseMb = maxResponseMb;
     }
 
     public Duration getSourceTimeout() {

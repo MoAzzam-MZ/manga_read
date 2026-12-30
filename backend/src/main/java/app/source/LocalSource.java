@@ -83,6 +83,7 @@ public class LocalSource implements Source {
         }
         try (var series = Files.list(root)) {
             series.filter(Files::isDirectory)
+                    .filter(this::insideRoot)
                     .sorted(Comparator.comparing((Path p) -> p.getFileName().toString(), LocalSource::naturalCompare))
                     .forEach(this::registerSeries);
         } catch (IOException ex) {
@@ -102,6 +103,7 @@ public class LocalSource implements Source {
                 });
         try (var files = Files.list(seriesDir)) {
             files.filter(f -> isChapter(f.getFileName().toString()))
+                    .filter(this::insideRoot)
                     .sorted(Comparator.comparingInt((Path f) -> chapterNumber(f.getFileName().toString()).orElse(-1))
                             .thenComparing(f -> f.getFileName().toString(), LocalSource::naturalCompare))
                     .forEach(file -> registerChapter(work, file));
@@ -205,10 +207,17 @@ public class LocalSource implements Source {
                 throw new NotFoundException("Page " + index + " not found in chapter " + chapterId);
             }
             ZipEntry entry = images.get(index);
+            long cap = props.getMaxUnpackedMb() * 1024L * 1024L;
+            if (entry.getSize() > cap) {
+                throw new NotFoundException("Zip entry exceeds size limit");
+            }
             try (var in = zip.getInputStream(entry)) {
-                // bounded read: shortcut: a single page above maxUnpackedMb is rejected whole, fine for image files
-                int cap = (int) Math.min(props.getMaxUnpackedMb() * 1024L * 1024L, Integer.MAX_VALUE - 1);
-                return in.readNBytes(cap);
+                // reject oversized entries rather than silently truncating the page
+                byte[] bytes = in.readNBytes((int) Math.min(cap + 1, Integer.MAX_VALUE - 1));
+                if (bytes.length > cap) {
+                    throw new NotFoundException("Zip entry exceeds size limit");
+                }
+                return bytes;
             }
         } catch (NotFoundException ex) {
             throw ex;
@@ -270,6 +279,7 @@ public class LocalSource implements Source {
 
     private List<PageRef> pdfPages(Path file, String chapterId) {
         List<PageRef> pages = new ArrayList<>();
+        checkPdfSize(file);
         try (PDDocument doc = Loader.loadPDF(Files.readAllBytes(file))) {
             int count = doc.getNumberOfPages();
             for (int i = 0; i < count; i++) {
@@ -282,10 +292,15 @@ public class LocalSource implements Source {
     }
 
     private byte[] renderPdfPage(Path file, int index) {
+        checkPdfSize(file);
         try (PDDocument doc = Loader.loadPDF(Files.readAllBytes(file))) {
             int count = doc.getNumberOfPages();
             if (index < 0 || index >= count) {
                 throw new NotFoundException("PDF page " + index + " not found");
+            }
+            var box = doc.getPage(index).getMediaBox();
+            if (box.getWidth() > props.getMaxPdfRenderSide() || box.getHeight() > props.getMaxPdfRenderSide()) {
+                throw new NotFoundException("PDF page " + index + " exceeds render size limit");
             }
             BufferedImage img = new PDFRenderer(doc).renderImage(index, 1.0f);
             try (var out = new ByteArrayOutputStream()) {
@@ -296,6 +311,16 @@ public class LocalSource implements Source {
             throw ex;
         } catch (IOException ex) {
             throw new NotFoundException("Cannot render PDF page " + index + ": " + ex.getMessage());
+        }
+    }
+
+    private void checkPdfSize(Path file) {
+        try {
+            if (Files.size(file) > props.getMaxPdfMb() * 1024L * 1024L) {
+                throw new NotFoundException("PDF exceeds size limit");
+            }
+        } catch (IOException ex) {
+            throw new NotFoundException("Cannot read PDF");
         }
     }
 
@@ -365,9 +390,29 @@ public class LocalSource implements Source {
     }
 
     private void validateInside(Path file) {
-        Path target = file.toAbsolutePath().normalize();
-        if (!target.startsWith(root)) {
+        Path target;
+        try {
+            target = file.toRealPath();
+        } catch (IOException ex) {
+            throw new NotFoundException("Chapter file not found");
+        }
+        Path realRoot;
+        try {
+            realRoot = root.toRealPath();
+        } catch (IOException ex) {
+            throw new NotFoundException("Library directory is unavailable");
+        }
+        if (!target.startsWith(realRoot)) {
             throw new NotFoundException("File escapes library root");
+        }
+    }
+
+    private boolean insideRoot(Path file) {
+        try {
+            validateInside(file);
+            return true;
+        } catch (NotFoundException ex) {
+            return false;
         }
     }
 }

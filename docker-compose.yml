@@ -14,17 +14,29 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    ports:
-      - "8080:8080"
+    expose:
+      - "8080"
     environment:
       DATABASE_URL: jdbc:postgresql://db:5432/manga_reader
       DB_USERNAME: manga_reader
       DB_PASSWORD: manga_reader
+      LIBRARY_DIR: /library
       APP_AUTH_USERNAME: ${APP_AUTH_USERNAME:-}
       APP_AUTH_PASSWORD: ${APP_AUTH_PASSWORD:-}
+      SESSION_COOKIE_SECURE: "false"
+    volumes:
+      - ${LIBRARY_DIR:-~/manga-library}:/library:ro
     depends_on:
       db:
         condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - app
 
 volumes:
   postgres_data:
