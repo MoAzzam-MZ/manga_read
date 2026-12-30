@@ -83,3 +83,35 @@ Tests that were passing: `healthIsPublic`, `loginValidReturns200`, `loginWrongPa
 - No force push to `origin/main`; don't delete `origin/master`.
 - Fix all high/medium security-reviewer findings before pushing.
 - Stop before Phase 3.
+
+---
+
+# Phase 4 (Reader UI + progress) — Status Report
+
+**Date:** 2026-12-30  
+**Branch:** `phase/4` (not pushed)
+
+## Implemented
+
+### Backend (`backend/src/main/java/app/progress/`)
+- `ProgressEntity` / `ProgressRepository` — mapped to existing `progress` table (V1).
+- `ProgressController`:
+  - `GET /progress/{sourceId}/{workId}` — per-chapter map `{chapterId: {chapterId, pageIndex, completed}}`.
+  - `PUT /progress/{sourceId}/{chapterId}` — validates chapter belongs to source, `pageIndex` within chapter page bounds (else 400), upserts.
+  - `GET /progress/chapter/{chapterId}?sourceId=` — single-chapter progress + `workId`, so the reader can resume without already knowing the work.
+
+### Frontend (`frontend/src/pages/Read.tsx`)
+- `/read/:sourceId/:chapterId`: paged + long-strip modes, RTL/LTR, keyboard (arrows follow direction, space = next), touch swipe, preloads current + next 2 pages, resumes at last-read page, debounced PUT (~1s) and flush on `beforeunload`/unmount, next-chapter navigation on completion.
+- Page images fetched with `If-None-Match` from persisted ETag, falling back to the URL on 304.
+- `lib/api.ts`: exported `request`, added `saveProgress`.
+
+### Tests
+- `backend/src/test/java/app/progress/ProgressControllerTest.java` — 4 tests (map defaults, upsert, out-of-bounds 400, workId lookup).
+- `frontend/src/pages/Read.test.tsx` — 5 tests (render, keyboard nav, debounced PUT, resume across reload, strip/RTL).
+
+## Evidence
+- `./mvnw -B verify`: Tests run: 48, Failures: 0, Errors: 0, BUILD SUCCESS.
+- `npm test`: 3 files, 7 tests passed (run 3× consecutively green).
+
+## Open questions
+- None blocking. Note: `progress` table is chapter-keyed (no user_id) matching the single-user design; the extra `GET /progress/chapter/{chapterId}` endpoint was added beyond the spec so the reader (which only has chapterId) can resume and find sibling chapters.

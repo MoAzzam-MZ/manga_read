@@ -1,3 +1,264 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { request, saveProgress } from "../lib/api";
+
+type PageRef = { index: number; url: string };
+type ChapterProgress = { chapterId: number; workId?: number; pageIndex: number; completed: boolean };
+type Chapter = { id: string; workId: string; number: number; title: string };
+
+const SAVE_DELAY_MS = 1000;
+
+function etagKey(sourceId: string, chapterId: string, index: number) {
+  return `etag:${sourceId}:${chapterId}:${index}`;
+}
+function readEtag(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeEtag(key: string, value: string) {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    // storage unavailable (private mode) — conditional requests just won't be sent
+  }
+}
+
 export default function Read() {
-  return <div data-testid="page-read">Read page (stub)</div>;
+  const { sourceId = "", chapterId = "" } = useParams();
+  const navigate = useNavigate();
+
+  const [pages, setPages] = useState<PageRef[]>([]);
+  const [index, setIndex] = useState(0);
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [mode, setMode] = useState<"paged" | "strip">("paged");
+  const [direction, setDirection] = useState<"LTR" | "RTL">("LTR");
+  const [completed, setCompleted] = useState(false);
+  const [urls, setUrls] = useState<Record<number, string>>({});
+
+  const loading = useRef(new Set<number>());
+  const touchX = useRef<number | null>(null);
+  const latest = useRef({ index: 0, completed: false });
+  latest.current = { index, completed };
+
+  const pageUrl = useCallback(
+    (i: number) => `/api/v1/sources/${sourceId}/chapters/${chapterId}/pages/${i}`,
+    [sourceId, chapterId]
+  );
+
+  const loadPage = useCallback(
+    async (i: number) => {
+      if (i < 0) return;
+      if (loading.current.has(i)) return;
+      loading.current.add(i);
+      const key = etagKey(sourceId, chapterId, i);
+      const etag = readEtag(key);
+      try {
+        const res = await fetch(pageUrl(i), {
+          credentials: "include",
+          headers: etag ? { "If-None-Match": etag } : {},
+        });
+        if (res.status === 304) {
+          // Cached bytes are still valid; fall back to the URL so the browser
+          // serves them from its own HTTP cache.
+          setUrls((m) => ({ ...m, [i]: m[i] ?? pageUrl(i) }));
+          return;
+        }
+        if (!res.ok) return;
+        const nextEtag = res.headers.get("ETag");
+        if (nextEtag) writeEtag(key, nextEtag);
+        const blob = await res.blob();
+        const src =
+          typeof URL.createObjectURL === "function" ? URL.createObjectURL(blob) : pageUrl(i);
+        setUrls((m) => ({ ...m, [i]: src }));
+      } catch {
+        // page load failures leave the page as a placeholder; navigation still works
+      } finally {
+        loading.current.delete(i);
+      }
+    },
+    [sourceId, chapterId, pageUrl]
+  );
+
+  // Load pages, resume at saved progress, and learn the sibling chapters.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [pagesRes, progressRes] = await Promise.all([
+          request(`/v1/sources/${sourceId}/chapters/${chapterId}/pages`),
+          request(`/v1/progress/chapter/${chapterId}?sourceId=${encodeURIComponent(sourceId)}`),
+        ]);
+        if (!pagesRes.ok) return;
+        const pageList = (await pagesRes.json()) as PageRef[];
+        const progress: ChapterProgress = progressRes.ok
+          ? await progressRes.json()
+          : { chapterId: Number(chapterId), pageIndex: 0, completed: false };
+        if (cancelled) return;
+        setPages(pageList);
+        setCompleted(progress.completed);
+        setIndex(Math.max(0, Math.min(progress.pageIndex ?? 0, Math.max(pageList.length - 1, 0))));
+        const wid = progress.workId != null ? String(progress.workId) : null;
+        if (wid) {
+          const chRes = await request(`/v1/sources/${sourceId}/works/${wid}/chapters`);
+          if (chRes.ok && !cancelled) setChapters((await chRes.json()) as Chapter[]);
+        }
+      } catch {
+        // leave reader empty; errors surface as a missing page
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceId, chapterId]);
+
+  // Preload the current page plus the next two (all pages in strip mode).
+  useEffect(() => {
+    if (pages.length === 0) return;
+    if (mode === "strip") {
+      pages.forEach((p) => void loadPage(p.index));
+    } else {
+      for (let i = index; i <= index + 2; i++) {
+        if (i < pages.length) void loadPage(i);
+      }
+    }
+  }, [pages, index, mode, loadPage]);
+
+  // Debounced save (~1s) whenever the reading position changes.
+  const savedRef = useRef<string>("");
+  useEffect(() => {
+    if (pages.length === 0) return;
+    const signature = `${index}:${completed}`;
+    if (savedRef.current === signature) return;
+    const timer = window.setTimeout(() => {
+      savedRef.current = signature;
+      void saveProgress(sourceId, chapterId, index, completed);
+    }, SAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [sourceId, chapterId, index, completed, pages.length]);
+
+  // Flush on unload (and unmount) so nothing is lost on a tab close.
+  useEffect(() => {
+    const flush = () => {
+      const { index: i, completed: c } = latest.current;
+      const signature = `${i}:${c}`;
+      if (savedRef.current === signature) return;
+      savedRef.current = signature;
+      void saveProgress(sourceId, chapterId, i, c);
+    };
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("beforeunload", flush);
+      flush();
+    };
+  }, [sourceId, chapterId]);
+
+  const nextChapter = (() => {
+    const pos = chapters.findIndex((c) => c.id === chapterId);
+    return pos >= 0 && pos + 1 < chapters.length ? chapters[pos + 1] : null;
+  })();
+
+  const goNext = useCallback(() => {
+    if (pages.length === 0) return;
+    if (index < pages.length - 1) {
+      setIndex(index + 1);
+      return;
+    }
+    setCompleted(true);
+    savedRef.current = "";
+    void saveProgress(sourceId, chapterId, index, true);
+    if (nextChapter) {
+      navigate(`/read/${sourceId}/${nextChapter.id}`);
+    }
+  }, [index, pages.length, nextChapter, navigate, sourceId, chapterId]);
+
+  const goPrev = useCallback(() => {
+    if (index > 0) setIndex(index - 1);
+  }, [index]);
+
+  // Keyboard: arrows follow reading direction, space advances.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        direction === "RTL" ? goPrev() : goNext();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        direction === "RTL" ? goNext() : goPrev();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        goNext();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [direction, goNext, goPrev]);
+
+  const onTouchStart = (e: React.TouchEvent) => {
+    touchX.current = e.touches[0]?.clientX ?? null;
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    if (touchX.current === null) return;
+    const dx = (e.changedTouches[0]?.clientX ?? touchX.current) - touchX.current;
+    touchX.current = null;
+    if (Math.abs(dx) < 40) return;
+    const forward = direction === "RTL" ? dx > 0 : dx < 0;
+    if (forward) goNext();
+    else goPrev();
+  };
+
+  return (
+    <div
+      data-testid="page-read"
+      dir={direction === "RTL" ? "rtl" : "ltr"}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+      style={{ display: "flex", flexDirection: "column", height: "100%" }}
+    >
+      <div data-testid="reader-toolbar">
+        <button type="button" onClick={() => setMode(mode === "paged" ? "strip" : "paged")}>
+          {mode === "paged" ? "Long strip" : "Paged"}
+        </button>
+        <button type="button" onClick={() => setDirection(direction === "LTR" ? "RTL" : "LTR")}>
+          {direction}
+        </button>
+        <span data-testid="reader-index">{index}</span>
+        <span data-testid="reader-total">{pages.length}</span>
+        <button type="button" onClick={goPrev} disabled={index === 0}>
+          Previous
+        </button>
+        <button type="button" onClick={goNext}>
+          Next
+        </button>
+      </div>
+
+      {mode === "paged" ? (
+        <div data-testid="reader-paged">
+          {pages[index] && (
+            <img
+              key={index}
+              data-testid={`reader-page-${index}`}
+              src={urls[index] ?? pageUrl(index)}
+              alt={`Page ${index + 1}`}
+              style={{ maxWidth: "100%" }}
+            />
+          )}
+        </div>
+      ) : (
+        <div data-testid="reader-strip" style={{ overflow: "auto" }}>
+          {pages.map((p) => (
+            <img
+              key={p.index}
+              data-testid={`reader-page-${p.index}`}
+              src={urls[p.index] ?? pageUrl(p.index)}
+              alt={`Page ${p.index + 1}`}
+              style={{ display: "block", width: "100%" }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

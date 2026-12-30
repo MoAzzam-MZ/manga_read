@@ -14,7 +14,7 @@ function getCookie(name: string): string | undefined {
     ?.slice(name.length + 1);
 }
 
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
+export async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   if (init.body !== undefined && !headers.has("Content-Type")) {
@@ -55,4 +55,17 @@ export async function logout(): Promise<Response> {
 
 export async function me(): Promise<Response> {
   return request("/v1/auth/me");
+}
+
+export async function saveProgress(
+  sourceId: string,
+  chapterId: string,
+  pageIndex: number,
+  completed: boolean
+): Promise<Response> {
+  return request(`/v1/progress/${sourceId}/${chapterId}`, {
+    method: "PUT",
+    body: JSON.stringify({ pageIndex, completed }),
+    keepalive: true,
+  });
 }
