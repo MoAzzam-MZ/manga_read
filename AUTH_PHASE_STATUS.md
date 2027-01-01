@@ -239,3 +239,11 @@ Live black-box pass against `http://localhost:8080`, fresh session, no deviation
 - `LibraryController.view` returns the stored value; the `ProgressRepository` dependency and `chaptersReadComesFromCompletedProgress` test are gone, replaced by `trackingValueIsReturnedByTheList` and `LibraryServiceTest.repeatedCompletionBumpsReadAtButNotChaptersRead`.
 - Tests: `LibraryControllerTest` 12, `LibraryServiceTest` 5, `ProgressControllerTest` 5 — 0 failures.
 - Live re-probe after `docker compose up -d --build app`: `PUT /library/1/tracking {chaptersRead:12}` → 200 `chaptersRead: 12` (was 2, ignored); completing chapter 2 (already in history) → stays 12; un-complete + re-complete chapter 1 → 13. Duplicate `POST /library` still 409 by design (the prober's P4 "pre-existing entry" is that 409 on a work left over from earlier probe runs, not a regression).
+
+## P4 / P12 / P17 re-probe (2027-01-01, no-cache rebuild)
+The P12/P17 fix was right but the image was stale: `docker compose build app` reused cached layers, so the running jar predated the source edit. Rebuilt with `docker compose build --no-cache app && docker compose up -d app`; `BOOT-INF/classes/app/library/LibraryService.class` in the image now contains `incrementChaptersRead`.
+Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, history rows 6/2 deleted, categories 1/3/6 already gone.
+- P4: `DELETE /library/9` → 204; `POST /library {"sourceId":"local","workId":"1"}` → 201 `{"id":10,…,"chaptersRead":0}`; repeat → 409 `{"detail":"Work 1 is already in the library","type":"…/duplicate"}`.
+- P12: `PUT /library/10/tracking {"chaptersRead":5}` → 200 `chaptersRead: 5`; `{9}` → 9; `{5}` → 5 (stored value honoured verbatim).
+- P17: chapter 1 had no history row — `PUT /progress/local/1 {"pageIndex":0,"completed":false}` then `{completed:true}` → `chaptersRead` 5→6 and history row created (`readAt 21:32:47Z`); reopen + complete again → stays 6, `readAt 21:32:58Z` bumped, no double count.
+- Tests: `./mvnw -B verify` → Tests run: 148, Failures: 0, Errors: 0, BUILD SUCCESS.
