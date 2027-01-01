@@ -161,7 +161,7 @@ Auth phase is done and merged to `main` (commit `8fdfda2`, "feat: auth (phase 2)
 - `CategoryController` — `GET/POST /categories`, `PATCH/DELETE /categories/{id}` (delete relies on V1's `ON DELETE SET NULL`, entries stay).
 - `HistoryController` — `GET /history?page=&size=` newest-first with work/chapter titles, `DELETE /history/{id}`.
 - `LibraryService.resolveWork(sourceId, workRef)` — remote sources have no `works` rows: a non-numeric / unknown work id is upserted from `adapter.details(workRef)`, so the DB id becomes the library's `workId`.
-- `ProgressController.save` calls `LibraryService.onChapterCompleted(chapter, !wasCompleted)` whenever the chapter is completed → history row and `read_at` bump on every completion, `chapters_read` bumped only on a fresh one (see the 2027-01-01 probe-fix section).
+- `ProgressController.save` calls `LibraryService.onChapterCompleted(chapter)` whenever the chapter is completed → history row and `read_at` bump. `chapters_read` is not stored from progress at all: it is counted from completed `progress` rows on read (see H4/M4 below).
 
 ## Frontend
 - `pages/Library.tsx` — dark mobile-first: category sidebar (All / Uncategorized / each + add), sort select, status select, remove; loading/empty/error states.
@@ -206,11 +206,17 @@ The prober's "Chapter file not found" on P14–P18 was a fixture problem, not a 
 - Re-probe (after `docker compose up -d --build`): `GET /library?size=51` and `?page=-1` → 400 with `type: …/bad-request`; `PUT /progress/local/2 {"pageIndex":-1}` → 400 same type; duplicate `POST /library` → 409 with `type: …/duplicate`; no cookie → 401 `type: …/unauthorized`; re-completing chapter 2 bumped `readAt` `15:49:53Z → 16:05:11Z` with history `total: 1` and `chaptersRead` unchanged at 6.
 - Evidence: backend `./mvnw -B verify` → 147 tests, 0 failures, 0 errors; frontend `npm test` → 5 files, 22 passed (run with the sandbox disabled — Mockito self-attach and Testcontainers/Docker fail inside it). Merged to `main` as `c911703`.
 
+## H4/M4 fix — `chapters_read` derived from progress (2027-01-01)
+- `chaptersRead` in `LibraryEntryView` now comes from `ProgressRepository.countCompletedForWork(workId)` (completed `progress` rows joined to the work's chapters) instead of a stored counter; no read-modify-write, no double count. `LibraryService.onChapterCompleted` no longer touches `library_entries` (only the history row and `read_at`); it drops its `LibraryEntryRepository` dependency.
+- `PUT /library/{id}/tracking {chaptersRead}` still stores the manual value and returns it while the work has no completed chapters in progress; once any chapter is completed, progress is the source of truth.
+- Tests: `LibraryControllerTest.chaptersReadComesFromCompletedProgress` (stored 12 vs 2 completed → 2 on both the tracking response and `GET /library`); `LibraryServiceTest.completionWritesHistory` no longer asserts an increment. 12 + 4 + 5 tests in the affected suites, 0 failures.
+- Live re-probe after `docker compose up -d --build`: `GET /library` → `chaptersRead: 2`; un-complete chapter 2 → `1`; re-complete → `2` (no double count); complete chapter 1 → `2`; `PUT /library/1/tracking {chaptersRead:12}` → 200 with `chaptersRead: 2` (progress wins).
+
 ### Still open from the audit (not fixed)
-- H4 — `chapters_read` is still a read-modify-write (`getChaptersRead() + 1`), so two concurrent completions can lose one increment; M4 — a completed → not-completed → completed cycle counts the same chapter twice. Both need the counter to be derived from `progress` rather than incremented.
+- ~~H4/M4~~ — fixed below (2027-01-01): `chapters_read` is derived from `progress`.
 - M2 — `GET /library` still loads and sorts the whole table in memory.
 - L1–L4 — frontend mutation errors swallowed, stale-response race on category/sort change, missing aria-labels, fixed `size=20` with no pager.
 
 ## Known limits
 - Reading remote-source chapters still isn't routed (long-id routes from the previous phase); a remote library entry resolves and lists, but its chapters/progress flow is only exercised for the local source.
-- `chapters_read` increments per fresh chapter completion — it is not clamped to the work's chapter count.
+- `chapters_read` reflects completed `progress` rows for the work; the stored column (`PUT /library/{id}/tracking`) is only a fallback shown while the work has no completed chapters in progress.

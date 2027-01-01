@@ -102,14 +102,12 @@ public class ProgressController {
             created.setChapterId(chapterId);
             return created;
         });
-        boolean wasCompleted = Boolean.TRUE.equals(entity.getCompleted());
         entity.setPageIndex(body.pageIndex());
         entity.setCompleted(Boolean.TRUE.equals(body.completed()));
         entity.setUpdatedAt(Instant.now());
         ProgressEntity saved = progress.save(entity);
         if (saved.getCompleted()) {
-            // read_at bumps on every completion; chapters_read only on a fresh one
-            library.onChapterCompleted(chapter, !wasCompleted);
+            library.onChapterCompleted(chapter);
         }
         return new ChapterProgress(saved.getChapterId(), saved.getPageIndex(), saved.getCompleted());
     }

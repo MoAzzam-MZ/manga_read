@@ -22,9 +22,8 @@ class LibraryServiceTest {
 
     private final WorkRepository works = mock(WorkRepository.class);
     private final SourceRegistry registry = mock(SourceRegistry.class);
-    private final LibraryEntryRepository entries = mock(LibraryEntryRepository.class);
     private final HistoryRepository history = mock(HistoryRepository.class);
-    private final LibraryService service = new LibraryService(works, registry, entries, history);
+    private final LibraryService service = new LibraryService(works, registry, history);
 
     @Test
     void resolvesAnExistingLocalWorkByDbId() {
@@ -70,16 +69,11 @@ class LibraryServiceTest {
     }
 
     @Test
-    void completionWritesHistoryAndBumpsTrackedWork() {
+    void completionWritesHistory() {
         ChapterEntity chapter = new ChapterEntity();
         chapter.setId(9L);
         chapter.setWorkId(5L);
         when(history.findByChapterId(9L)).thenReturn(Optional.empty());
-        LibraryEntryEntity entry = new LibraryEntryEntity();
-        entry.setId(1L);
-        entry.setWorkId(5L);
-        entry.setChaptersRead(3);
-        when(entries.findByWorkId(5L)).thenReturn(Optional.of(entry));
 
         service.onChapterCompleted(chapter);
 
@@ -88,19 +82,5 @@ class LibraryServiceTest {
         assertThat(historyCaptor.getValue().getChapterId()).isEqualTo(9L);
         assertThat(historyCaptor.getValue().getWorkId()).isEqualTo(5L);
         assertThat(historyCaptor.getValue().getReadAt()).isNotNull();
-        assertThat(entry.getChaptersRead()).isEqualTo(4);
-    }
-
-    @Test
-    void completionWithoutLibraryEntryStillWritesHistory() {
-        ChapterEntity chapter = new ChapterEntity();
-        chapter.setId(9L);
-        chapter.setWorkId(5L);
-        when(history.findByChapterId(9L)).thenReturn(Optional.empty());
-        when(entries.findByWorkId(5L)).thenReturn(Optional.empty());
-
-        service.onChapterCompleted(chapter);
-
-        verify(history).save(any(HistoryEntity.class));
     }
 }

@@ -127,10 +127,9 @@ class ProgressControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"pageIndex\":2,\"completed\":true}"))
                 .andExpect(status().isOk());
-        org.mockito.Mockito.verify(library)
-                .onChapterCompleted(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(true));
+        org.mockito.Mockito.verify(library).onChapterCompleted(org.mockito.ArgumentMatchers.any());
 
-        // already completed -> read_at still bumps, but the chapter is not counted again
+        // already completed -> history row still found/upserted; chapters_read is derived on read
         ProgressEntity done = new ProgressEntity();
         done.setChapterId(9L);
         done.setCompleted(true);
@@ -140,7 +139,6 @@ class ProgressControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"pageIndex\":2,\"completed\":true}"))
                 .andExpect(status().isOk());
-        org.mockito.Mockito.verify(library)
-                .onChapterCompleted(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(false));
+        org.mockito.Mockito.verify(library).onChapterCompleted(org.mockito.ArgumentMatchers.any());
     }
 }
