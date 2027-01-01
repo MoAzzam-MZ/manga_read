@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.List;
 import java.util.Optional;
 
+import app.library.LibraryService;
 import app.source.ChapterRepository;
 import app.source.Source;
 import app.source.SourceRegistry;
@@ -44,6 +45,9 @@ class ProgressControllerTest {
 
     @MockitoBean
     private SourceRegistry registry;
+
+    @MockitoBean
+    private LibraryService library;
 
     private Source source;
 
@@ -112,5 +116,29 @@ class ProgressControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.workId").value(5))
                 .andExpect(jsonPath("$.pageIndex").value(0));
+    }
+
+    @Test
+    void completingAChapterRecordsHistoryAndBumpsTrackingOnce() throws Exception {
+        when(progress.findByChapterId(9L)).thenReturn(Optional.empty());
+        when(progress.save(any(ProgressEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        mvc.perform(put("/progress/local/9")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pageIndex\":2,\"completed\":true}"))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(library).onChapterCompleted(org.mockito.ArgumentMatchers.any());
+
+        // already completed -> a second save must not count the chapter again
+        ProgressEntity done = new ProgressEntity();
+        done.setChapterId(9L);
+        done.setCompleted(true);
+        when(progress.findByChapterId(9L)).thenReturn(Optional.of(done));
+        org.mockito.Mockito.clearInvocations(library);
+        mvc.perform(put("/progress/local/9")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pageIndex\":2,\"completed\":true}"))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verifyNoInteractions(library);
     }
 }

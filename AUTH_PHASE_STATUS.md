@@ -148,3 +148,33 @@ Auth phase is done and merged to `main` (commit `8fdfda2`, "feat: auth (phase 2)
 ## 3. Checks
 - `cd backend && mvn -o test` → 122 tests, 0 failures (incl. FlywayMigrationTest with the V3 schema).
 - `cd frontend && npx vitest run` → 3 files, 13 tests passed; `npx tsc --noEmit` clean.
+
+---
+
+# Phase 5 — Library, categories, history (spec item 1–4)
+
+**Date:** 2027-01-01
+
+## Backend (`backend/src/main/java/app/library/`)
+- `V4__history.sql` — `history` table, one row per chapter (`UNIQUE chapter_id`), `read_at` bumped on re-completion, `ON DELETE CASCADE` from works/chapters.
+- `LibraryController` — `GET /library?category=&sort=added|title&page=&size=` (size 1..50), `POST /library {sourceId, workId}` or `{anilistId}` → 201, dup → 409, `PATCH /library/{id} {status, categoryId}` (`categoryId: null` unlinks), `DELETE /library/{id}`, `PUT /library/{id}/tracking {chaptersRead}`.
+- `CategoryController` — `GET/POST /categories`, `PATCH/DELETE /categories/{id}` (delete relies on V1's `ON DELETE SET NULL`, entries stay).
+- `HistoryController` — `GET /history?page=&size=` newest-first with work/chapter titles, `DELETE /history/{id}`.
+- `LibraryService.resolveWork(sourceId, workRef)` — remote sources have no `works` rows: a non-numeric / unknown work id is upserted from `adapter.details(workRef)`, so the DB id becomes the library's `workId`.
+- `ProgressController.save` calls `LibraryService.onChapterCompleted(chapter)` only on a fresh completion → history row + `chapters_read` bump, no double counting on repeated saves.
+
+## Frontend
+- `pages/Library.tsx` — dark mobile-first: category sidebar (All / Uncategorized / each + add), sort select, status select, remove; loading/empty/error states.
+- `pages/History.tsx` — newest-first list with remove; loading/empty/error states.
+
+## Tests
+- Backend: `LibraryControllerTest` (10), `CategoryControllerTest` (5), `HistoryControllerTest` (3), `LibraryServiceTest` (4), `ProgressControllerTest` history/bump case; `FlywayMigrationTest` asserts `history`.
+- Frontend: `Library.test.tsx` (5), `History.test.tsx` (4).
+
+## Evidence
+- `cd backend && ./mvnw -o test` → Tests run: 145, Failures: 0, Errors: 0, BUILD SUCCESS.
+- `cd frontend && npx tsc --noEmit` clean; `npx vitest run` → 5 files, 22 tests passed.
+
+## Known limits
+- Reading remote-source chapters still isn't routed (long-id routes from the previous phase); a remote library entry resolves and lists, but its chapters/progress flow is only exercised for the local source.
+- `chapters_read` increments per fresh chapter completion — it is not clamped to the work's chapter count.
