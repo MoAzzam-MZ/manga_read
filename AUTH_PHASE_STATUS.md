@@ -161,7 +161,7 @@ Auth phase is done and merged to `main` (commit `8fdfda2`, "feat: auth (phase 2)
 - `CategoryController` — `GET/POST /categories`, `PATCH/DELETE /categories/{id}` (delete relies on V1's `ON DELETE SET NULL`, entries stay).
 - `HistoryController` — `GET /history?page=&size=` newest-first with work/chapter titles, `DELETE /history/{id}`.
 - `LibraryService.resolveWork(sourceId, workRef)` — remote sources have no `works` rows: a non-numeric / unknown work id is upserted from `adapter.details(workRef)`, so the DB id becomes the library's `workId`.
-- `ProgressController.save` calls `LibraryService.onChapterCompleted(chapter)` only on a fresh completion → history row + `chapters_read` bump, no double counting on repeated saves.
+- `ProgressController.save` calls `LibraryService.onChapterCompleted(chapter, !wasCompleted)` whenever the chapter is completed → history row and `read_at` bump on every completion, `chapters_read` bumped only on a fresh one (see the 2027-01-01 probe-fix section).
 
 ## Frontend
 - `pages/Library.tsx` — dark mobile-first: category sidebar (All / Uncategorized / each + add), sort select, status select, remove; loading/empty/error states.
@@ -198,6 +198,13 @@ The prober's "Chapter file not found" on P14–P18 was a fixture problem, not a 
 - `GET /sources/local/chapters/1/pages` → 200, 2 pages
 - `PUT /progress/local/1 {"pageIndex":0,"completed":true}` → 200 `{"chapterId":1,"pageIndex":0,"completed":true}` (after re-reading the rotated CSRF token from the cookie jar — login rotates it)
 - `GET /history?size=5` → 1 row (`Ch 1`, `Probe Series`, readAt set); `GET /library` → `chaptersRead` 5 → 6
+
+## Probe-fix follow-up (2027-01-01, re-probed live)
+- **Problem `type` URI on Spring-built 400/409** — 400s from `ResponseStatusException`/bad params and any Spring-made 409 had no `type`. `GlobalExceptionHandler.handleExceptionInternal` now stamps `https://manga.reader/problem/bad-request` on 400 and `.../problem/duplicate` on 409 (other statuses keep Spring's default).
+- **`read_at` on re-completion** — `LibraryService.onChapterCompleted(chapter, fresh)` always upserts the history row and bumps `read_at`; only a `fresh` completion increments `chapters_read`. `ProgressController` passes `!wasCompleted`.
+- Tests added: `LibraryControllerTest` asserts the type on 400/409; `ProgressControllerTest` asserts `onChapterCompleted(..., true)` fresh and `(..., false)` on repeat.
+- Re-probe (after `docker compose up -d --build`): `GET /library?size=51` and `?page=-1` → 400 with `type: …/bad-request`; `PUT /progress/local/2 {"pageIndex":-1}` → 400 same type; duplicate `POST /library` → 409 with `type: …/duplicate`; no cookie → 401 `type: …/unauthorized`; re-completing chapter 2 bumped `readAt` `15:49:53Z → 16:05:11Z` with history `total: 1` and `chaptersRead` unchanged at 6.
+- Evidence: backend `./mvnw -B verify` → 147 tests, 0 failures, 0 errors; frontend `npm test` → 5 files, 22 passed (run with the sandbox disabled — Mockito self-attach and Testcontainers/Docker fail inside it). Merged to `main` as `c911703`.
 
 ### Still open from the audit (not fixed)
 - H4 — `chapters_read` is still a read-modify-write (`getChaptersRead() + 1`), so two concurrent completions can lose one increment; M4 — a completed → not-completed → completed cycle counts the same chapter twice. Both need the counter to be derived from `progress` rather than incremented.
