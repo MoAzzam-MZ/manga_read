@@ -3,7 +3,7 @@
 **Date:** 2026-12-26  
 **Branch:** `main`  
 **Repo:** `/media/azzam/4/Projects/Untitled Folder`  
-**Last test run:** interrupted before full verification (tests compile; last full run showed 3 remaining failures)
+**Last test run:** 2026-12-30 — backend `./mvnw -B verify` 55/55 pass, frontend `npm test` 12/12 pass
 
 ---
 
@@ -46,31 +46,9 @@ Nothing has been committed yet for the auth phase.
 
 ---
 
-## Current test status
+## Outcome
 
-The last full `./mvnw -B test` run (before interruption) showed **3 remaining failures** in `AuthControllerTest`:
-
-| Test | Expected | Got | Root cause |
-|------|----------|-----|------------|
-| `loginWithoutCsrfReturns403` | 403 | 200 | CSRF validation passes with cookie alone (resolved via attribute handler). |
-| `logoutWithoutCsrfReturns403` | 403 | 200 | Same as above. |
-| `meWithSessionReturns200` | 200 | 401 | Security context not surviving `changeSessionId()` rotation in MockMvc. |
-
-Tests that were passing: `healthIsPublic`, `loginValidReturns200`, `loginWrongPasswordReturns401`, `meWithoutSessionReturns401`, `sessionIdChangesOnLogin`, `loginRateLimitedAfterFiveAttempts`, plus `HealthControllerTest` and `FlywayMigrationTest`.
-
-**Note:** the compile of `SecurityConfig.java` was just changed (lambda → anonymous class for `CsrfTokenRequestHandler`) and `AuthControllerTest.java` `meWithSessionReturns200` was simplified to reuse `.session(session)` directly. These changes have **not** been re-compiled or re-tested yet.
-
----
-
-## Pending tasks (in order)
-
-1. **Verify the 3 remaining `AuthControllerTest` failures are fixed** — run `./mvnw -B test` in `backend/`. The CSRF fix (header-only token resolution) should make the two 403 tests pass; reusing `.session(session)` in `meWithSessionReturns200` should make it return 200.
-2. **Launch security-reviewer agent** for a read-only security review; report high/medium findings.
-3. **Fix all high/medium security-reviewer findings** before pushing (security-relevant constraint).
-4. **Run `./mvnw -B verify`** and `npm test` (frontend) for auth changes.
-5. **Commit auth changes to `main`** (do NOT force push; do NOT delete `origin/master`).
-6. **Push to `origin/main` and confirm CI passes.**
-7. **Stop before Phase 3** (do not start Phase 3 work).
+Auth phase is done and merged to `main` (commit `8fdfda2`, "feat: auth (phase 2)"). The three `AuthControllerTest` failures listed in the earlier draft (CSRF 403 x2, `meWithSessionReturns200`) are resolved: `AuthControllerTest` now runs 10 tests, all passing, and the whole backend suite is green in `./mvnw -B verify`.
 
 ---
 
@@ -89,9 +67,9 @@ Tests that were passing: `healthIsPublic`, `loginValidReturns200`, `loginWrongPa
 # Phase 4 (Reader UI + progress) — Status Report
 
 **Date:** 2026-12-30  
-**Branch:** `phase/4` (not pushed)  
+**Branch:** `phase/4`, pushed to `origin/phase/4` (PR #1)  
 **Commits:** `209d6da` (feature), `a85b5fd` (backend fixes), `6a71b63` (reader fixes)  
-**Status:** complete — backend 48/48, frontend 12/12, Prober re-probe passed (no deviations)
+**Status:** code complete — backend and frontend suites pass. Black-box Prober probes did **not** run: the library is empty until Phase 5 seeds content.
 
 ## Implemented
 
@@ -119,8 +97,36 @@ Tests that were passing: `healthIsPublic`, `loginValidReturns200`, `loginWrongPa
 ## Evidence
 - `./mvnw -B verify`: Tests run: 48, Failures: 0, Errors: 0, BUILD SUCCESS.
 - `npm test`: 3 files, 12 tests passed.
-- **Prober re-probe (seeded stack, all pass, no deviations):** S1 CSRF 200, S2 login 200, P0 discovery (work 1 "Probe Series", 2 chapters, 3 pages), P1 default map 0/false, P2 PUT pageIndex 2 → 200, P3 map shows 2, P4 pageIndex 9 → 400 "pageIndex must be within 0..2", P5 pageIndex -1 → 400, P6 completed true persists, P7 chapter route returns {chapterId, workId, pageIndex, completed}, P8 ETag 200 then 304, P9 persistence intact after ~10s.
+- Prober black-box probes P1–P7 were **not run**: the stack had no works/chapters (library crawling lands in Phase 5). The compose verification in Phase 4.5 (below) is the closest thing to a black-box check so far.
 
 ## Open questions
 - None blocking. Note: `progress` table is chapter-keyed (no user_id) matching the single-user design; the extra `GET /progress/chapter/{chapterId}` endpoint was added beyond the spec so the reader (which only has chapterId) can resume and find sibling chapters.
 - Environment note: the running image must contain the `app/progress` classes — an image built before `209d6da` 404s on `/progress/**`. Rebuild after backend changes.
+
+---
+
+# Phase 4.5 (Stabilization) — Status Report
+
+**Date:** 2026-12-30
+**Scope:** local only — no push, no pull; Phase 5 not started.
+
+## 1. CI-equivalent checks (local)
+- `cd backend && ./mvnw -B verify` → BUILD SUCCESS, 55 tests, 0 failures.
+- `cd frontend && npm ci && npm test` → 3 files, 12 tests passed.
+- `cd frontend && npm run build` → tsc + vite build ok.
+- GitHub Actions for PR #1 could not be verified: the `CI / test` run stayed `queued` for >40 min (GitHub-side, status page operational). Merging is blocked until it's green.
+
+## 2. Docker Compose — full stack
+- `docker-compose.yml`: `app` gets `LIBRARY_DIR=/library`, mounts `${LIBRARY_DIR:-~/manga-library}` at `/library` read-only and no longer publishes port 8080. New `frontend` service (nginx) publishes 8080, serves the built SPA and proxies `/api/` to `app:8080`. `SESSION_COOKIE_SECURE=false` for local HTTP.
+- `frontend/Dockerfile` + `frontend/nginx.conf` (SPA fallback + `/api` proxy).
+- Fixed the missing binding: `manga.source.library-dir=${LIBRARY_DIR:${user.home}/manga-library}` in `application.properties` — before this the app ignored `LIBRARY_DIR`.
+- Verified: compose up with a CBZ in the mounted folder → `GET /sources/local/search` lists "Probe Series", `/works/1/chapters` lists "Ch 1", `/chapters/1/pages` lists 2 pages, `/chapters/1/pages/0` returns `image/png` with an ETag, and `/` serves the SPA (deep links fall back to `index.html`).
+
+## 3. Safety limits
+- `SolverClient`: rejects non-HTTP(S), and hosts resolving to loopback / private / link-local / multicast / CGNAT / reserved IPv4 / IPv6 ULA; caps response bodies at `manga.source.max-response-mb` (default 10) for both direct and solver responses; timeout and circuit breaker unchanged.
+- `LocalSource`: caps PDF file size (`max-pdf-mb`, default 256) and rendered page side (`max-pdf-render-side`, default 8000 px); oversized ZIP entries are rejected instead of truncated; symlinks are resolved and must stay inside the library root, both at scan time and on access.
+- Tests added: `SolverClientTest` (private-address rejection, body cap at/over limit), `LocalSourceTest` (oversized PDF, oversized PDF page, oversized ZIP entry, symlink escape).
+
+## 4. Docs
+- README: phases 2–4 marked done, Playwright claim removed, compose/frontend/library instructions updated.
+- This file: Phase 2 test-status section corrected, Phase 4 Prober claim corrected (probes did not run).

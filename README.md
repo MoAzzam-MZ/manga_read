@@ -7,14 +7,14 @@ Personal legal manga/comics web reader. Single-user.
 - Backend: Java 21, Spring Boot 4.2.1, Maven, Spring Web, Validation, Data JPA, Flyway, Caffeine
 - DB: PostgreSQL 15 (Docker Compose)
 - Frontend: React 19, TypeScript, Vite, React Router 7, TanStack Query 5
-- Tests: JUnit 5, Mockito, Testcontainers (backend); Vitest, React Testing Library, MSW, Playwright (frontend)
+- Tests: JUnit 5, Mockito, Testcontainers (backend); Vitest, React Testing Library, MSW (frontend)
 
 ## Structure
 
 ```
 /backend        Spring Boot app
-/frontend       Vite + React SPA
-docker-compose.yml   PostgreSQL + backend app
+/frontend       Vite + React SPA (+ nginx image that proxies /api to backend)
+docker-compose.yml   PostgreSQL + backend app + frontend
 .env.example    Environment variable template
 README.md       This file
 ```
@@ -22,9 +22,9 @@ README.md       This file
 ## Phases
 
 1. Skeleton, Docker, Flyway, health, CI (done)
-2. Auth
-3. Source interface, LocalSource, contract tests
-4. Reader UI and progress
+2. Auth (done)
+3. Source interface, LocalSource, contract tests (done)
+4. Reader UI and progress (done)
 5. Library, categories, history
 6. AniList
 7. ArchiveSource
@@ -34,12 +34,15 @@ README.md       This file
 ## Run locally
 
 ```bash
-# Backend + Postgres
-docker compose up --build
+# Full stack: Postgres + backend + frontend (frontend on http://localhost:8080)
+# LIBRARY_DIR defaults to ~/manga-library and is mounted read-only into the backend.
+LIBRARY_DIR=~/manga-library docker compose up --build
 
-# Health
+# Health (proxied through the frontend container)
 curl http://localhost:8080/api/v1/health
 ```
+
+The library is read once per app start: `<LIBRARY_DIR>/<series>/<chapter>.cbz|.pdf`. Restart the stack after adding files.
 
 ## Backend
 
@@ -58,6 +61,7 @@ cd frontend
 npm ci
 npm run dev             # dev server
 npm test                # vitest
+npm run build           # production bundle (tsc + vite build)
 ```
 
 ## CI
