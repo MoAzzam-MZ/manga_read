@@ -192,6 +192,13 @@ The earlier "stack unstable" report was because no container was running and no 
 - `GET /api/v1/library?page=0&size=5` → the added entry; `GET /api/v1/history?size=5` → empty page
 - Evidence: backend `./mvnw -o test` → 147 tests, 0 failures, 0 errors; frontend `npx vitest run` → 22 tests passed.
 
+## Probe re-run P14–P18 (2027-01-01)
+The prober's "Chapter file not found" on P14–P18 was a fixture problem, not a code bug: `LocalSource.scan()` only indexes directories (`<root>/<series>/<chapter>.cbz`), and the DB still held chapter rows from the phase-4.5 fixture pointing at `/library/Probe Series/Ch 1.cbz` and `Chapter 1.cbz`, while the mount only had one loose CBZ at the root. Fixed by recreating `~/manga-library/Probe Series/{Ch 1.cbz,Chapter 1.cbz}` (2 pages each) so those rows resolve.
+- `GET /sources/local/works/1/chapters` → `[{"id":"1","title":"Ch 1"},{"id":"2","title":"Chapter 1"}]`
+- `GET /sources/local/chapters/1/pages` → 200, 2 pages
+- `PUT /progress/local/1 {"pageIndex":0,"completed":true}` → 200 `{"chapterId":1,"pageIndex":0,"completed":true}` (after re-reading the rotated CSRF token from the cookie jar — login rotates it)
+- `GET /history?size=5` → 1 row (`Ch 1`, `Probe Series`, readAt set); `GET /library` → `chaptersRead` 5 → 6
+
 ### Still open from the audit (not fixed)
 - H4 — `chapters_read` is still a read-modify-write (`getChaptersRead() + 1`), so two concurrent completions can lose one increment; M4 — a completed → not-completed → completed cycle counts the same chapter twice. Both need the counter to be derived from `progress` rather than incremented.
 - M2 — `GET /library` still loads and sorts the whole table in memory.
