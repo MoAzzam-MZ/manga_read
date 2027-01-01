@@ -5,6 +5,8 @@ import { request, saveProgress } from "../lib/api";
 type PageRef = { index: number; url: string };
 type ChapterProgress = { chapterId: number; workId?: number; pageIndex: number; completed: boolean };
 type Chapter = { id: string; workId: string; number: number; title: string };
+type TranslationBox = { x: number; y: number; w: number; h: number; text: string };
+type Translation = { boxes: TranslationBox[]; sourceLang: string; skipped: boolean; cached: boolean };
 
 const SAVE_DELAY_MS = 1000;
 
@@ -37,6 +39,8 @@ export default function Read() {
   const [direction, setDirection] = useState<"LTR" | "RTL">("LTR");
   const [completed, setCompleted] = useState(false);
   const [urls, setUrls] = useState<Record<number, string>>({});
+  const [translate, setTranslate] = useState(false);
+  const [translations, setTranslations] = useState<Record<number, Translation>>({});
 
   const loading = useRef(new Set<number>());
   const touchX = useRef<number | null>(null);
@@ -121,6 +125,7 @@ export default function Read() {
     setCompleted(false);
     setChapters([]);
     setUrls({});
+    setTranslations({});
     savedRef.current = "";
     latest.current = { index: 0, completed: false, loaded: false, pageCount: 0 };
     return () => {
@@ -184,6 +189,27 @@ export default function Read() {
       }
     }
   }, [pages, index, mode, loadPage]);
+
+  // Only the page on screen is translated, and only while the toggle is on.
+  useEffect(() => {
+    if (!translate || !pages[index] || translations[index]) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await request(
+          `/v1/sources/${sourceId}/chapters/${chapterId}/pages/${index}/translation`
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as Translation;
+        if (!cancelled) setTranslations((m) => ({ ...m, [index]: data }));
+      } catch {
+        // no overlay for this page; the original image stays readable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [translate, pages, index, translations, sourceId, chapterId]);
 
   // Debounced save (~1s) whenever the reading position changes.
   useEffect(() => {
@@ -300,18 +326,65 @@ export default function Read() {
         <button type="button" onClick={goNext}>
           Next
         </button>
+        <button
+          type="button"
+          data-testid="translate-toggle"
+          onClick={() => setTranslate((v) => !v)}
+        >
+          {translate ? "إيقاف الترجمة" : "ترجمة"}
+        </button>
+        {translate && translations[index]?.skipped && (
+          <span data-testid="translation-skipped">الصفحة بالعربية بالفعل</span>
+        )}
       </div>
 
       {mode === "paged" ? (
         <div data-testid="reader-paged">
           {pages[index] && (
-            <img
-              key={index}
-              data-testid={`reader-page-${index}`}
-              src={urls[index] ?? pageUrl(index)}
-              alt={`Page ${index + 1}`}
-              style={{ maxWidth: "100%" }}
-            />
+            <div
+              style={{
+                position: "relative",
+                display: "inline-block",
+                containerType: "size",
+              } as React.CSSProperties}
+            >
+              <img
+                key={index}
+                data-testid={`reader-page-${index}`}
+                src={urls[index] ?? pageUrl(index)}
+                alt={`Page ${index + 1}`}
+                style={{ maxWidth: "100%", display: "block" }}
+              />
+              {translate &&
+                (translations[index]?.boxes ?? []).map((box, i) => (
+                  <span
+                    key={i}
+                    data-testid="translation-box"
+                    lang="ar"
+                    dir="rtl"
+                    style={{
+                      position: "absolute",
+                      left: `${box.x / 10}%`,
+                      top: `${box.y / 10}%`,
+                      width: `${box.w / 10}%`,
+                      height: `${box.h / 10}%`,
+                      fontSize: `${box.h * 0.032}cqh`,
+                      background: "#fff",
+                      color: "#111",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      textAlign: "center",
+                      lineHeight: 1.1,
+                      overflow: "hidden",
+                      boxSizing: "border-box",
+                      padding: "1%",
+                    }}
+                  >
+                    {box.text}
+                  </span>
+                ))}
+            </div>
           )}
         </div>
       ) : (

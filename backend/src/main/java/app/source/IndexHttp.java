@@ -6,4 +6,14 @@ package app.source;
  */
 public interface IndexHttp {
     byte[] get(String url) throws Exception;
+
+    /** GET with a Referer header: several image hosts refuse a referer-less request. */
+    default byte[] get(String url, String referer) throws Exception {
+        return get(url);
+    }
+
+    /** POST a form body (WordPress Madara lists its chapters this way). */
+    default byte[] post(String url, String formBody) throws Exception {
+        throw new UnsupportedOperationException("POST is not supported by this IndexHttp");
+    }
 }

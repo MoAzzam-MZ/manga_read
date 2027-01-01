@@ -130,3 +130,21 @@ Auth phase is done and merged to `main` (commit `8fdfda2`, "feat: auth (phase 2)
 ## 4. Docs
 - README: phases 2–4 marked done, Playwright claim removed, compose/frontend/library instructions updated.
 - This file: Phase 2 test-status section corrected, Phase 4 Prober claim corrected (probes did not run).
+
+# Phase 5 (Remote sources + AI page translation) — Status Report
+
+## 1. Source adapters (madoxmanga's sites)
+- `WebAdapter` base (HTML/JSON fetch, `__NEXT_DATA__`, URL/JSON helpers, failures → `NotFoundException`/`UpstreamFailedException`, never 500) + 13 adapters and 16 `@Component` source beans keyed by source id: Madara (3asq, link-manga, mangalek, lionz), Iken (azora), Themesia (lavascans), TeamX, Asura, MangaPill, WeebCentral, Webtoons, Comick, MangaBuddy (comizy), Flame, MangaFire, ComicHub. "مصادر Madox" (their own DB) skipped.
+- `IndexHttp` gained default `get(url, referer)` and `post(url, formBody)` (Madara admin-ajax, hotlink-protected image CDNs); `JdkIndexHttp` implements both.
+- Fixture-based unit tests with a stubbed `IndexHttp` for every adapter, no live calls.
+- Not verified against the live sites; lavascans/flame/mangafire were unreachable from this machine and answer `UpstreamFailedException`.
+
+## 2. AI page translation (one-shot Gemini Vision)
+- `GET /api/v1/sources/{sourceId}/chapters/{chapterId}/pages/{index}/translation` → `{boxes:[{x,y,w,h,text}], sourceLang, skipped, cached}` (0–1000 coordinates).
+- `GeminiTranslator` returns the Arabic text and boxes in one call (no DeepL step); comma-separated `GEMINI_API_KEY` rotated on 429/5xx, `GEMINI_MODEL` default `gemini-2.5-flash`, structured output schema, fence-tolerant parser; 429 → `RateLimitedException`, missing key → `UpstreamFailedException`.
+- `page_translations` cache (Flyway V3, `boxes` jsonb, unique per source/chapter/page).
+- Reader: "ترجمة" toggle on the paged view; only the visible page requests a translation; Arabic pages answer `skipped:true`.
+
+## 3. Checks
+- `cd backend && mvn -o test` → 122 tests, 0 failures (incl. FlywayMigrationTest with the V3 schema).
+- `cd frontend && npx vitest run` → 3 files, 13 tests passed; `npx tsc --noEmit` clean.
