@@ -175,6 +175,28 @@ Auth phase is done and merged to `main` (commit `8fdfda2`, "feat: auth (phase 2)
 - `cd backend && ./mvnw -o test` → Tests run: 145, Failures: 0, Errors: 0, BUILD SUCCESS.
 - `cd frontend && npx tsc --noEmit` clean; `npx vitest run` → 5 files, 22 tests passed.
 
+## Audit fixes (Phase 5 audit, 2027-01-01)
+- H1/H2 — unique-constraint race losers (concurrent duplicate `POST /library`, category rename) now map to 409 via a `DataIntegrityViolationException` handler in `GlobalExceptionHandler` (was 500 + SQL text in the detail).
+- H2 — `V5__category_name_ci.sql`: `CREATE UNIQUE INDEX categories_name_lower_key ON categories (lower(name))`, so the case-insensitive name rule is a real DB constraint.
+- H3 — `LibraryService.resolveWork`: a numeric `workRef` that matches a `works` row owned by a different source now throws `NotFoundException` (was silently sent to the adapter); the upserted `externalId` is `details.id()` — the token the adapter was actually given.
+- M3 — `PATCH /library/{id}` validates `status` against `reading|completed|plan_to_read|on_hold|dropped`, else 400.
+- M2 (partial) — `GET /library` rejects `page > 10_000`; the in-memory filter/sort (`findAll()`) is unchanged.
+- Tests added: `LibraryControllerTest.constraintRaceOnInsertIs409Not500`, `LibraryServiceTest.rejectsANumericIdOwnedByAnotherSource`.
+
+## Stack re-probe (2027-01-01, after the earlier prober run stopped on 502)
+The earlier "stack unstable" report was because no container was running and no `.env` existed. Fixed by creating a local (gitignored) `.env` with `APP_AUTH_USERNAME`/`APP_AUTH_PASSWORD`, rebuilding and starting the compose stack (`docker compose up -d --build`), and seeding `~/manga-library` with a small CBZ.
+- `GET /api/v1/health` → 200
+- `GET /api/v1/auth/csrf` → 200 `{"token":"…"}`, `XSRF-TOKEN` cookie set; `POST /api/v1/auth/login` → 200 `{"id":2,"username":"prober"}`
+- `POST /api/v1/library` local work → 201; repeat → 409 ProblemDetail; `{"sourceId":"comick","workId":"1"}` → 404 "Work 1 belongs to source local"; `PATCH /library/1 {"status":"nonsense"}` → 400
+- `POST /api/v1/categories` → 201; `"probe"` after `"Probe"` → 409; `GET /library?page=999999` → 400
+- `GET /api/v1/library?page=0&size=5` → the added entry; `GET /api/v1/history?size=5` → empty page
+- Evidence: backend `./mvnw -o test` → 147 tests, 0 failures, 0 errors; frontend `npx vitest run` → 22 tests passed.
+
+### Still open from the audit (not fixed)
+- H4 — `chapters_read` is still a read-modify-write (`getChaptersRead() + 1`), so two concurrent completions can lose one increment; M4 — a completed → not-completed → completed cycle counts the same chapter twice. Both need the counter to be derived from `progress` rather than incremented.
+- M2 — `GET /library` still loads and sorts the whole table in memory.
+- L1–L4 — frontend mutation errors swallowed, stale-response race on category/sort change, missing aria-labels, fixed `size=20` with no pager.
+
 ## Known limits
 - Reading remote-source chapters still isn't routed (long-id routes from the previous phase); a remote library entry resolves and lists, but its chapters/progress flow is only exercised for the local source.
 - `chapters_read` increments per fresh chapter completion — it is not clamped to the work's chapter count.

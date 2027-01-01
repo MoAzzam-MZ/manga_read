@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -118,6 +119,19 @@ class LibraryControllerTest {
         mvc.perform(post("/library")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"anilistId\":77}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void constraintRaceOnInsertIs409Not500() throws Exception {
+        when(service.resolveWork("local", "5")).thenReturn(work);
+        when(entries.findByWorkId(5L)).thenReturn(Optional.empty());
+        when(entries.save(any(LibraryEntryEntity.class)))
+                .thenThrow(new DataIntegrityViolationException("library_entries_work_id_key"));
+
+        mvc.perform(post("/library")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceId\":\"local\",\"workId\":\"5\"}"))
                 .andExpect(status().isConflict());
     }
 

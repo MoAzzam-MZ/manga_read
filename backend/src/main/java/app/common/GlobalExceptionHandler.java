@@ -5,6 +5,7 @@ import app.common.exceptions.NotFoundException;
 import app.common.exceptions.RateLimitedException;
 import app.common.exceptions.UpstreamFailedException;
 import app.common.exceptions.UpstreamTimeoutException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -42,6 +43,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(DuplicateResourceException.class)
     ProblemDetail handleDuplicate(DuplicateResourceException ex) {
         return problem(HttpStatus.CONFLICT, "Duplicate", ex.getMessage(),
+                URI.create("https://manga.reader/problem/duplicate"));
+    }
+
+    // unique-constraint race losers (concurrent duplicate POST /library or
+    // category rename) arrive here, not as DuplicateResourceException
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    ProblemDetail handleDataIntegrity(DataIntegrityViolationException ex) {
+        return problem(HttpStatus.CONFLICT, "Duplicate", "Resource already exists",
                 URI.create("https://manga.reader/problem/duplicate"));
     }
 

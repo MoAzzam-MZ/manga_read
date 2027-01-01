@@ -1,6 +1,7 @@
 package app.library;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -8,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 
+import app.common.exceptions.NotFoundException;
 import app.source.Source;
 import app.source.SourceRegistry;
 import app.source.WorkRepository;
@@ -32,6 +34,17 @@ class LibraryServiceTest {
         when(works.findById(5L)).thenReturn(Optional.of(work));
 
         assertThat(service.resolveWork("local", "5")).isSameAs(work);
+    }
+
+    @Test
+    void rejectsANumericIdOwnedByAnotherSource() {
+        WorkEntity local = new WorkEntity();
+        local.setId(5L);
+        local.setSourceId("local");
+        when(works.findById(5L)).thenReturn(Optional.of(local));
+
+        assertThatThrownBy(() -> service.resolveWork("comick", "5"))
+                .isInstanceOf(NotFoundException.class);
     }
 
     @Test

@@ -43,6 +43,9 @@ public class LibraryController {
 
     public record TrackingRequest(Integer chaptersRead) {}
 
+    private static final java.util.Set<String> STATUSES =
+            java.util.Set.of("reading", "completed", "plan_to_read", "on_hold", "dropped");
+
     public record CategoryView(Long id, String name) {}
 
     public record LibraryEntryView(Long id, Long workId, String sourceId, String title, String coverUrl,
@@ -67,7 +70,7 @@ public class LibraryController {
                                        @RequestParam(defaultValue = "added") String sort,
                                        @RequestParam(defaultValue = "0") int page,
                                        @RequestParam(defaultValue = "20") int size) {
-        if (page < 0 || size < 1 || size > 50) {
+        if (page < 0 || page > 10_000 || size < 1 || size > 50) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "page must be nonnegative and size must be 1..50");
         }
@@ -128,8 +131,8 @@ public class LibraryController {
                 .orElseThrow(() -> new NotFoundException("Unknown library entry: " + id));
         if (body.containsKey("status")) {
             Object status = body.get("status");
-            if (!(status instanceof String text) || text.isBlank()) {
-                throw badRequest("status must be a non-empty string");
+            if (!(status instanceof String text) || !STATUSES.contains(text)) {
+                throw badRequest("status must be one of " + STATUSES);
             }
             entry.setStatus(text);
         }

@@ -3,6 +3,7 @@ package app.library;
 import java.time.Instant;
 import java.util.Optional;
 
+import app.common.exceptions.NotFoundException;
 import app.source.Source;
 import app.source.SourceRegistry;
 import app.source.WorkRepository;
@@ -37,11 +38,15 @@ public class LibraryService {
      * returned by search; the latter is persisted from adapter details on first use.
      */
     public WorkEntity resolveWork(String sourceId, String workRef) {
-        Optional<WorkEntity> byId = asLong(workRef)
-                .flatMap(works::findById)
-                .filter(w -> sourceId.equals(w.getSourceId()));
-        if (byId.isPresent()) {
-            return byId.get();
+        Optional<Long> numeric = asLong(workRef);
+        if (numeric.isPresent()) {
+            Optional<WorkEntity> byId = works.findById(numeric.get());
+            if (byId.isPresent()) {
+                if (!sourceId.equals(byId.get().getSourceId())) {
+                    throw new NotFoundException("Work " + workRef + " belongs to source " + byId.get().getSourceId());
+                }
+                return byId.get();
+            }
         }
         Optional<WorkEntity> byExternal = works.findBySourceIdAndExternalId(sourceId, workRef);
         if (byExternal.isPresent()) {
@@ -50,7 +55,7 @@ public class LibraryService {
         Source.WorkDetails details = registry.get(sourceId).details(workRef);
         WorkEntity work = new WorkEntity();
         work.setSourceId(sourceId);
-        work.setExternalId(details.externalId() != null ? details.externalId() : workRef);
+        work.setExternalId(details.id() != null ? details.id() : workRef);
         work.setTitle(details.title() != null ? details.title() : workRef);
         work.setCoverUrl(details.coverUrl());
         return works.save(work);
