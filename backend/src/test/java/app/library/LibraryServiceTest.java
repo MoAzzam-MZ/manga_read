@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -22,8 +23,9 @@ class LibraryServiceTest {
 
     private final WorkRepository works = mock(WorkRepository.class);
     private final SourceRegistry registry = mock(SourceRegistry.class);
+    private final LibraryEntryRepository entries = mock(LibraryEntryRepository.class);
     private final HistoryRepository history = mock(HistoryRepository.class);
-    private final LibraryService service = new LibraryService(works, registry, history);
+    private final LibraryService service = new LibraryService(works, registry, entries, history);
 
     @Test
     void resolvesAnExistingLocalWorkByDbId() {
@@ -69,7 +71,7 @@ class LibraryServiceTest {
     }
 
     @Test
-    void completionWritesHistory() {
+    void firstCompletionWritesHistoryAndBumpsChaptersRead() {
         ChapterEntity chapter = new ChapterEntity();
         chapter.setId(9L);
         chapter.setWorkId(5L);
@@ -82,5 +84,23 @@ class LibraryServiceTest {
         assertThat(historyCaptor.getValue().getChapterId()).isEqualTo(9L);
         assertThat(historyCaptor.getValue().getWorkId()).isEqualTo(5L);
         assertThat(historyCaptor.getValue().getReadAt()).isNotNull();
+        verify(entries).incrementChaptersRead(5L);
+    }
+
+    @Test
+    void repeatedCompletionBumpsReadAtButNotChaptersRead() {
+        ChapterEntity chapter = new ChapterEntity();
+        chapter.setId(9L);
+        chapter.setWorkId(5L);
+        HistoryEntity existing = new HistoryEntity();
+        existing.setChapterId(9L);
+        existing.setWorkId(5L);
+        when(history.findByChapterId(9L)).thenReturn(Optional.of(existing));
+
+        service.onChapterCompleted(chapter);
+
+        assertThat(existing.getReadAt()).isNotNull();
+        verify(history).save(existing);
+        verify(entries, never()).incrementChaptersRead(any());
     }
 }

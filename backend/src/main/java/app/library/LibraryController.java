@@ -9,7 +9,6 @@ import java.util.Map;
 
 import app.common.exceptions.DuplicateResourceException;
 import app.common.exceptions.NotFoundException;
-import app.progress.ProgressRepository;
 import app.source.Page;
 import app.source.WorkRepository;
 import app.source.model.WorkEntity;
@@ -57,15 +56,13 @@ public class LibraryController {
     private final CategoryRepository categories;
     private final WorkRepository works;
     private final LibraryService service;
-    private final ProgressRepository progress;
 
     public LibraryController(LibraryEntryRepository entries, CategoryRepository categories,
-                             WorkRepository works, LibraryService service, ProgressRepository progress) {
+                             WorkRepository works, LibraryService service) {
         this.entries = entries;
         this.categories = categories;
         this.works = works;
         this.service = service;
-        this.progress = progress;
     }
 
     @GetMapping("/library")
@@ -213,13 +210,8 @@ public class LibraryController {
     private LibraryEntryView view(LibraryEntryEntity e, WorkEntity work, CategoryView category) {
         return new LibraryEntryView(e.getId(), e.getWorkId(), work == null ? null : work.getSourceId(),
                 work == null ? null : work.getTitle(), work == null ? null : work.getCoverUrl(),
-                e.getAnilistId(), e.getStatus(), category, chaptersRead(e), e.getAddedAt());
-    }
-
-    /** Completed chapters counted from progress; the stored value is a fallback for untracked reading. */
-    private int chaptersRead(LibraryEntryEntity e) {
-        long tracked = e.getWorkId() == null ? 0 : progress.countCompletedForWork(e.getWorkId());
-        return tracked > 0 ? (int) tracked : (e.getChaptersRead() == null ? 0 : e.getChaptersRead());
+                e.getAnilistId(), e.getStatus(), category,
+                e.getChaptersRead() == null ? 0 : e.getChaptersRead(), e.getAddedAt());
     }
 
     private static Long parseLong(Object raw, String field) {

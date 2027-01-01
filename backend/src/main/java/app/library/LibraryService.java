@@ -10,6 +10,7 @@ import app.source.WorkRepository;
 import app.source.model.ChapterEntity;
 import app.source.model.WorkEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Shared library logic. A library entry points at a row in {@code works}; remote
@@ -21,11 +22,14 @@ public class LibraryService {
 
     private final WorkRepository works;
     private final SourceRegistry registry;
+    private final LibraryEntryRepository entries;
     private final HistoryRepository history;
 
-    public LibraryService(WorkRepository works, SourceRegistry registry, HistoryRepository history) {
+    public LibraryService(WorkRepository works, SourceRegistry registry,
+                          LibraryEntryRepository entries, HistoryRepository history) {
         this.works = works;
         this.registry = registry;
+        this.entries = entries;
         this.history = history;
     }
 
@@ -60,10 +64,14 @@ public class LibraryService {
 
     /**
      * Records a finished chapter: upserts its history row and bumps read_at to now.
-     * chapters_read is not stored from here — it is counted from progress on read.
+     * A chapter that already has a history row was counted before (a repeat save, or
+     * completed -> not-completed -> completed), so only the first completion bumps
+     * chapters_read.
      */
+    @Transactional
     public void onChapterCompleted(ChapterEntity chapter) {
-        HistoryEntity entry = history.findByChapterId(chapter.getId()).orElseGet(() -> {
+        Optional<HistoryEntity> recorded = history.findByChapterId(chapter.getId());
+        HistoryEntity entry = recorded.orElseGet(() -> {
             HistoryEntity created = new HistoryEntity();
             created.setChapterId(chapter.getId());
             return created;
@@ -71,6 +79,9 @@ public class LibraryService {
         entry.setWorkId(chapter.getWorkId());
         entry.setReadAt(Instant.now());
         history.save(entry);
+        if (recorded.isEmpty()) {
+            entries.incrementChaptersRead(chapter.getWorkId());
+        }
     }
 
     private static Optional<Long> asLong(String value) {

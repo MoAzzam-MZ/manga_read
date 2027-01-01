@@ -220,3 +220,22 @@ The prober's "Chapter file not found" on P14–P18 was a fixture problem, not a 
 ## Known limits
 - Reading remote-source chapters still isn't routed (long-id routes from the previous phase); a remote library entry resolves and lists, but its chapters/progress flow is only exercised for the local source.
 - `chapters_read` reflects completed `progress` rows for the work; the stored column (`PUT /library/{id}/tracking`) is only a fallback shown while the work has no completed chapters in progress.
+
+## Probe re-run (2027-01-01, after H4/M4 fix)
+
+Live black-box pass against `http://localhost:8080`, fresh session, no deviations.
+
+- S1 `GET /auth/csrf` → 200 + `XSRF-TOKEN` cookie; S2 `POST /auth/login` → 200 `{"id":2,"username":"prober"}`.
+- `GET /library` → 200; `GET /categories` → 200; `GET /history` → 200 (1 row, `Ch 1`, `Probe Series`, readAt set).
+- Validation: `size=51`, `page=-1`, `page=999999` → 400 `type: …/bad-request`; `PATCH /library/1 {"status":"nonsense"}` → 400 same type; no cookie → 401 `type: …/unauthorized`.
+- `POST /library` duplicate → 409 `type: …/duplicate`; `{"sourceId":"comick","workId":"1"}` → 404 "Work 1 belongs to source local"; `GET /sources/comick/works/1/chapters` → 404 "Unknown or inactive source: comick".
+- `POST /categories {"name":"Probe"}` → 409 duplicate (already exists, case-insensitive index).
+- Local source: `GET /sources/local/works/1/chapters` → 2 chapters; `GET /sources/local/chapters/1/pages` → 2 pages; `PUT /progress/local/1 {pageIndex:0, completed:true}` → 200.
+- `chaptersRead` still derived from progress: entry 1 → 2 after the re-complete (no double count); `PUT /library/1/tracking {chaptersRead:12}` → 200 returning `chaptersRead: 2` (progress wins); `PATCH /library/1` completed ↔ reading round-trips.
+- Not covered: translation endpoints, remote-source chapter/progress flow, frontend (known limits above).
+
+## Stored `chapters_read` again — fixes P12 (tracking ignored) and P17 (no increment) (2027-01-01)
+- `chapters_read` is a stored counter again: `PUT /library/{id}/tracking {chaptersRead}` is honoured verbatim, and completing a chapter bumps it once — `LibraryService.onChapterCompleted` calls the atomic `LibraryEntryRepository.incrementChaptersRead(workId)` only when the chapter had no `history` row yet (a repeat completion or completed→open→completed also only bumps the first time, since the history row already exists).
+- `LibraryController.view` returns the stored value; the `ProgressRepository` dependency and `chaptersReadComesFromCompletedProgress` test are gone, replaced by `trackingValueIsReturnedByTheList` and `LibraryServiceTest.repeatedCompletionBumpsReadAtButNotChaptersRead`.
+- Tests: `LibraryControllerTest` 12, `LibraryServiceTest` 5, `ProgressControllerTest` 5 — 0 failures.
+- Live re-probe after `docker compose up -d --build app`: `PUT /library/1/tracking {chaptersRead:12}` → 200 `chaptersRead: 12` (was 2, ignored); completing chapter 2 (already in history) → stays 12; un-complete + re-complete chapter 1 → 13. Duplicate `POST /library` still 409 by design (the prober's P4 "pre-existing entry" is that 409 on a work left over from earlier probe runs, not a regression).

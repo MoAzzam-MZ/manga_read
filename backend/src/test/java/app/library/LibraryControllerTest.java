@@ -17,7 +17,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
-import app.progress.ProgressRepository;
 import app.source.WorkRepository;
 import app.source.model.WorkEntity;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,9 +47,6 @@ class LibraryControllerTest {
 
     @MockitoBean
     private LibraryService service;
-
-    @MockitoBean
-    private ProgressRepository progress;
 
     private WorkEntity work;
 
@@ -241,20 +237,13 @@ class LibraryControllerTest {
     }
 
     @Test
-    void chaptersReadComesFromCompletedProgress() throws Exception {
-        // stored 12, but two chapters are completed in progress -> progress wins
-        when(entries.findById(1L)).thenReturn(Optional.of(entry(1L, 5L, "reading", null, Instant.now())));
-        when(progress.countCompletedForWork(5L)).thenReturn(2L);
+    void trackingValueIsReturnedByTheList() throws Exception {
+        LibraryEntryEntity stored = entry(1L, 5L, "reading", null, Instant.now());
+        stored.setChaptersRead(12);
+        when(entries.findAll()).thenReturn(List.of(stored));
 
-        mvc.perform(put("/library/1/tracking")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"chaptersRead\":12}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.chaptersRead").value(2));
-
-        when(entries.findAll()).thenReturn(List.of(entry(1L, 5L, "reading", null, Instant.now())));
         mvc.perform(get("/library"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content[0].chaptersRead").value(2));
+                .andExpect(jsonPath("$.content[0].chaptersRead").value(12));
     }
 }
