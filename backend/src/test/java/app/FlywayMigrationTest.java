@@ -38,7 +38,7 @@ class FlywayMigrationTest {
         try (var conn = dataSource.getConnection()) {
             var actual = tables(conn);
             System.out.println("Tables in public schema: " + actual);
-            assertThat(actual).contains("users", "works", "chapters", "categories",
+            assertThat(actual).contains("history", "users", "works", "chapters", "categories",
                     "library_entries", "progress", "settings", "sources", "sync_runs");
         }
     }

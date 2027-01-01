@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import app.common.exceptions.NotFoundException;
+import app.library.LibraryService;
 import app.source.ChapterRepository;
 import app.source.SourceRegistry;
 import app.source.WorkRepository;
@@ -44,13 +45,16 @@ public class ProgressController {
     private final ChapterRepository chapters;
     private final WorkRepository works;
     private final SourceRegistry registry;
+    private final LibraryService library;
 
     public ProgressController(ProgressRepository progress, ChapterRepository chapters,
-                              WorkRepository works, SourceRegistry registry) {
+                              WorkRepository works, SourceRegistry registry,
+                              LibraryService library) {
         this.progress = progress;
         this.chapters = chapters;
         this.works = works;
         this.registry = registry;
+        this.library = library;
     }
 
     @GetMapping("/{sourceId}/{workId}")
@@ -87,7 +91,7 @@ public class ProgressController {
         if (body == null || body.pageIndex() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "pageIndex is required");
         }
-        chapterOf(sourceId, chapterId);
+        ChapterEntity chapter = chapterOf(sourceId, chapterId);
         int count = registry.get(sourceId).pages(String.valueOf(chapterId)).size();
         if (body.pageIndex() < 0 || body.pageIndex() >= count) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -98,10 +102,15 @@ public class ProgressController {
             created.setChapterId(chapterId);
             return created;
         });
+        boolean wasCompleted = Boolean.TRUE.equals(entity.getCompleted());
         entity.setPageIndex(body.pageIndex());
         entity.setCompleted(Boolean.TRUE.equals(body.completed()));
         entity.setUpdatedAt(Instant.now());
         ProgressEntity saved = progress.save(entity);
+        if (saved.getCompleted()) {
+            // read_at bumps on every completion; chapters_read only on a fresh one
+            library.onChapterCompleted(chapter, !wasCompleted);
+        }
         return new ChapterProgress(saved.getChapterId(), saved.getPageIndex(), saved.getCompleted());
     }
 

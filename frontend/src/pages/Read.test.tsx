@@ -308,4 +308,26 @@ describe("Read", () => {
     await waitFor(() => expect(receivedHeaders).toContain('"cached-etag-0"'));
     expect(img.getAttribute("src")).toBe("/api/v1/sources/local/chapters/9/pages/0");
   });
+
+  it("overlays the Arabic boxes only after the translate toggle is on", async () => {
+    server.use(
+      http.get("/api/v1/sources/local/chapters/9/pages/0/translation", () =>
+        HttpResponse.json({
+          boxes: [{ x: 100, y: 200, w: 300, h: 100, text: "أهلاً" }],
+          sourceLang: "en",
+          skipped: false,
+          cached: false,
+        })
+      ),
+      ...handlers({ pageIndex: 0, completed: false })
+    );
+    renderReader();
+    await screen.findByTestId("reader-page-0");
+    await waitFor(() => expect(screen.getByTestId("reader-total").textContent).toBe("5"));
+    expect(screen.queryByTestId("translation-box")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("translate-toggle"));
+    const box = await screen.findByTestId("translation-box");
+    expect(box.textContent).toBe("أهلاً");
+  });
 });

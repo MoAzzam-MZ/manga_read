@@ -1,3 +1,160 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { request } from "../lib/api";
+
+type Category = { id: number; name: string };
+type Entry = {
+  id: number;
+  workId: number | null;
+  sourceId: string | null;
+  title: string | null;
+  coverUrl: string | null;
+  anilistId: number | null;
+  status: string;
+  category: Category | null;
+  chaptersRead: number;
+};
+type LibraryPage = { content: Entry[]; page: number; size: number; total: number };
+
+const box: React.CSSProperties = { background: "#14161a", color: "#e6e6e6", borderRadius: 10, padding: 12 };
+
 export default function Library() {
-  return <div data-testid="page-library">Library page (stub)</div>;
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [category, setCategory] = useState("");
+  const [sort, setSort] = useState("added");
+  const [newCategory, setNewCategory] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const query = new URLSearchParams({ sort });
+      if (category) query.set("category", category);
+      const [libraryRes, categoriesRes] = await Promise.all([
+        request(`/v1/library?${query}`),
+        request("/v1/categories"),
+      ]);
+      if (!libraryRes.ok || !categoriesRes.ok) throw new Error("failed");
+      const page = (await libraryRes.json()) as LibraryPage;
+      setEntries(page.content);
+      setCategories((await categoriesRes.json()) as Category[]);
+    } catch {
+      setError("Could not load the library.");
+    } finally {
+      setLoading(false);
+    }
+  }, [category, sort]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const remove = async (id: number) => {
+    const res = await request(`/v1/library/${id}`, { method: "DELETE" });
+    if (res.ok) setEntries((list) => list.filter((e) => e.id !== id));
+  };
+
+  const setStatus = async (id: number, status: string) => {
+    const res = await request(`/v1/library/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+    if (res.ok) {
+      const updated = (await res.json()) as Entry;
+      setEntries((list) => list.map((e) => (e.id === id ? updated : e)));
+    }
+  };
+
+  const addCategory = async () => {
+    const name = newCategory.trim();
+    if (!name) return;
+    const res = await request("/v1/categories", { method: "POST", body: JSON.stringify({ name }) });
+    if (res.ok) {
+      const created = (await res.json()) as Category;
+      setCategories((list) => [...list, created]);
+      setNewCategory("");
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 16, padding: 16, background: "#0b0d10", color: "#e6e6e6", minHeight: "100vh" }}>
+      <aside style={{ ...box, flex: "1 1 180px", minWidth: 160 }}>
+        <div style={{ fontWeight: 600, marginBottom: 8 }}>Categories</div>
+        <button style={chip(category === "")} onClick={() => setCategory("")}>All</button>
+        <button style={chip(category === "none")} onClick={() => setCategory("none")}>Uncategorized</button>
+        {categories.map((c) => (
+          <button key={c.id} style={chip(category === String(c.id))} onClick={() => setCategory(String(c.id))}>
+            {c.name}
+          </button>
+        ))}
+        <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+          <input
+            aria-label="New category"
+            value={newCategory}
+            onChange={(e) => setNewCategory(e.target.value)}
+            placeholder="New category"
+            style={{ ...box, flex: 1, padding: 6 }}
+          />
+          <button style={chip(false)} onClick={() => void addCategory()}>Add</button>
+        </div>
+      </aside>
+
+      <main style={{ flex: "3 1 320px", minWidth: 0 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
+          <h1 style={{ fontSize: 20, margin: 0 }}>Library</h1>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)} style={{ ...box, padding: 6 }}>
+              <option value="added">Recently added</option>
+              <option value="title">Title</option>
+            </select>
+            <Link to="/history" style={{ color: "#7fb2ff" }}>History</Link>
+          </div>
+        </div>
+
+        {loading && <p>Loading…</p>}
+        {error && <p role="alert" style={{ color: "#ff8a80" }}>{error}</p>}
+        {!loading && !error && entries.length === 0 && <p style={{ opacity: 0.7 }}>Nothing in the library yet.</p>}
+
+        {!loading && !error && entries.map((e) => (
+          <article key={e.id} style={{ ...box, display: "flex", gap: 12, marginBottom: 8 }}>
+            {e.coverUrl && <img src={e.coverUrl} alt="" style={{ width: 56, height: 80, objectFit: "cover", borderRadius: 6 }} />}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 600 }}>{e.title ?? `AniList ${e.anilistId}`}</div>
+              <div style={{ opacity: 0.7, fontSize: 13 }}>
+                {e.chaptersRead} chapters read{e.category ? ` · ${e.category.name}` : ""}
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                <select aria-label="Status" value={e.status} onChange={(ev) => void setStatus(e.id, ev.target.value)} style={{ ...box, padding: 4 }}>
+                  <option value="reading">Reading</option>
+                  <option value="completed">Completed</option>
+                  <option value="plan_to_read">Plan to read</option>
+                  <option value="on_hold">On hold</option>
+                  <option value="dropped">Dropped</option>
+                </select>
+                <button style={chip(false)} onClick={() => void remove(e.id)}>Remove</button>
+              </div>
+            </div>
+          </article>
+        ))}
+      </main>
+    </div>
+  );
+}
+
+function chip(active: boolean): React.CSSProperties {
+  return {
+    display: "block",
+    width: "100%",
+    textAlign: "left",
+    margin: "2px 0",
+    padding: "6px 8px",
+    borderRadius: 8,
+    border: "none",
+    cursor: "pointer",
+    background: active ? "#2b4a7a" : "#1c2026",
+    color: "#e6e6e6",
+  };
 }
