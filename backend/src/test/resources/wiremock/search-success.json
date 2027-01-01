@@ -1,0 +1,21 @@
+{
+  "data": {
+    "Page": {
+      "pageInfo": { "total": 42, "hasNextPage": true },
+      "media": [
+        {
+          "id": 88268,
+          "title": { "romaji": "Kocchi Muite! Sensei", "english": null, "native": "こっちむいて！先生" },
+          "coverImage": { "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/88268.jpg" },
+          "isAdult": true
+        },
+        {
+          "id": 40695,
+          "title": { "romaji": "Boku to Sensei to Megane", "english": "Teacher", "native": "僕と先生とメガネ" },
+          "coverImage": { "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/10695.jpg" },
+          "isAdult": false
+        }
+      ]
+    }
+  }
+}
