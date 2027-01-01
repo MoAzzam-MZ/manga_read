@@ -107,9 +107,9 @@ public class ProgressController {
         entity.setCompleted(Boolean.TRUE.equals(body.completed()));
         entity.setUpdatedAt(Instant.now());
         ProgressEntity saved = progress.save(entity);
-        if (saved.getCompleted() && !wasCompleted) {
-            // history + chapters_read only count a fresh completion, not repeated saves
-            library.onChapterCompleted(chapter);
+        if (saved.getCompleted()) {
+            // read_at bumps on every completion; chapters_read only on a fresh one
+            library.onChapterCompleted(chapter, !wasCompleted);
         }
         return new ChapterProgress(saved.getChapterId(), saved.getPageIndex(), saved.getCompleted());
     }

@@ -6,10 +6,14 @@ import app.common.exceptions.RateLimitedException;
 import app.common.exceptions.UpstreamFailedException;
 import app.common.exceptions.UpstreamTimeoutException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.net.URI;
@@ -76,5 +80,25 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     ProblemDetail handleUnexpected(Exception ex) {
         return problem(HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error",
                 ex.getMessage(), URI.create("https://manga.reader/problem/internal"));
+    }
+
+    // Spring's own 400s (ResponseStatusException, unreadable body, bad params)
+    // build a ProblemDetail with no type; give them one like the handlers above
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body,
+                                                             HttpHeaders headers, HttpStatusCode statusCode,
+                                                             WebRequest request) {
+        ResponseEntity<Object> response = super.handleExceptionInternal(ex, body, headers, statusCode, request);
+        if (response != null && response.getBody() instanceof ProblemDetail pd && pd.getType() == null) {
+            URI type = switch (statusCode.value()) {
+                case 400 -> URI.create("https://manga.reader/problem/bad-request");
+                case 409 -> URI.create("https://manga.reader/problem/duplicate");
+                default -> null;
+            };
+            if (type != null) {
+                pd.setType(type);
+            }
+        }
+        return response;
     }
 }

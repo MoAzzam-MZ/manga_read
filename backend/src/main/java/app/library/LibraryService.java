@@ -63,10 +63,14 @@ public class LibraryService {
 
     /**
      * Records a finished chapter: bumps its history row to now and, when the work
-     * is in the library, increments chapters_read. Callers only invoke this on a
-     * fresh completion so a repeated save doesn't count the chapter twice.
+     * is in the library, increments chapters_read. A repeated save of an already
+     * completed chapter still bumps read_at but must not count it twice.
      */
     public void onChapterCompleted(ChapterEntity chapter) {
+        onChapterCompleted(chapter, true);
+    }
+
+    public void onChapterCompleted(ChapterEntity chapter, boolean fresh) {
         HistoryEntity entry = history.findByChapterId(chapter.getId()).orElseGet(() -> {
             HistoryEntity created = new HistoryEntity();
             created.setChapterId(chapter.getId());
@@ -75,10 +79,12 @@ public class LibraryService {
         entry.setWorkId(chapter.getWorkId());
         entry.setReadAt(Instant.now());
         history.save(entry);
-        entries.findByWorkId(chapter.getWorkId()).ifPresent(library -> {
-            library.setChaptersRead(library.getChaptersRead() + 1);
-            entries.save(library);
-        });
+        if (fresh) {
+            entries.findByWorkId(chapter.getWorkId()).ifPresent(library -> {
+                library.setChaptersRead(library.getChaptersRead() + 1);
+                entries.save(library);
+            });
+        }
     }
 
     private static Optional<Long> asLong(String value) {

@@ -127,9 +127,10 @@ class ProgressControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"pageIndex\":2,\"completed\":true}"))
                 .andExpect(status().isOk());
-        org.mockito.Mockito.verify(library).onChapterCompleted(org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(library)
+                .onChapterCompleted(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(true));
 
-        // already completed -> a second save must not count the chapter again
+        // already completed -> read_at still bumps, but the chapter is not counted again
         ProgressEntity done = new ProgressEntity();
         done.setChapterId(9L);
         done.setCompleted(true);
@@ -139,6 +140,7 @@ class ProgressControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"pageIndex\":2,\"completed\":true}"))
                 .andExpect(status().isOk());
-        org.mockito.Mockito.verifyNoInteractions(library);
+        org.mockito.Mockito.verify(library)
+                .onChapterCompleted(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(false));
     }
 }

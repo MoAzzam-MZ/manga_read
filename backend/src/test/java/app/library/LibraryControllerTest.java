@@ -113,7 +113,8 @@ class LibraryControllerTest {
         mvc.perform(post("/library")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"sourceId\":\"local\",\"workId\":\"5\"}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("https://manga.reader/problem/duplicate"));
 
         when(entries.findByAnilistId(77L)).thenReturn(Optional.of(entry(2L, null, "reading", null, Instant.now())));
         mvc.perform(post("/library")
@@ -168,8 +169,12 @@ class LibraryControllerTest {
 
     @Test
     void rejectsOversizedPageWith400() throws Exception {
-        mvc.perform(get("/library").param("size", "51")).andExpect(status().isBadRequest());
-        mvc.perform(get("/library").param("page", "-1")).andExpect(status().isBadRequest());
+        mvc.perform(get("/library").param("size", "51"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value("https://manga.reader/problem/bad-request"));
+        mvc.perform(get("/library").param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value("https://manga.reader/problem/bad-request"));
     }
 
     @Test
