@@ -43,7 +43,11 @@ public class SecurityConfig {
 
     @Bean
     CookieCsrfTokenRepository csrfTokenRepository() {
-        return CookieCsrfTokenRepository.withHttpOnlyFalse();
+        CookieCsrfTokenRepository repo = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        // default path is the context path (/api/v1), which the SPA at / cannot
+        // read via document.cookie, so in-app CSRF-protected writes fail with 403
+        repo.setCookiePath("/");
+        return repo;
     }
 
     @Bean
