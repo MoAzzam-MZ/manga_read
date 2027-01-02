@@ -372,3 +372,7 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
   - **D1** (first `chapters/4/pages` 504 via nginx, 200 on retry): slow first download of the 83 MB CBZ exceeding the proxy read timeout — infra timing, no code change.
   - **D2** (routes): `/api/v1/sources/archive/search`, `/sources/archive/works/{id}`, `/works/{id}/chapters`, `/chapters/{id}/pages`, `/chapters/{id}/pages/{index}` — standard `/sources/{id}/...` convention; PROBER_RULES.md not yet updated.
   - **D4** (two chapters, same number/title, one `.cbz` one `.pdf`): expected; titles carry the format (`(c2c)`), UI labelling is a phase-8 concern.
+
+### Full suite after D3 fix
+- `cd backend && ./mvnw -B -o verify` → `Tests run: 184, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`
+- `cd frontend && npm test` → `Test Files  5 passed (5)`, `Tests  22 passed (22)`
