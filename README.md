@@ -28,7 +28,7 @@ README.md       This file
 5. Library, categories, history (done)
 6. AniList (done)
 7. ArchiveSource (done)
-8. Unified search, settings, i18n
+8. Unified search, settings, i18n (done)
 9. E2E, hardening, README
 
 ## Run locally

@@ -380,7 +380,7 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
 ## Phase 7 merged
 - PR #4 (phase/7 → main) merged 2027-01-02, merge commit `9f27bc4`.
 
-## Phase 8 (Unified search, settings, i18n) — in progress
+## Phase 8 (Unified search, settings, i18n) — done
 
 **Date:** 2027-01-02 · **Branch:** `phase/8` (not pushed)
 
