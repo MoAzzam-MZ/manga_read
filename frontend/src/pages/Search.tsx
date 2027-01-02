@@ -104,7 +104,7 @@ export default function Search() {
           <ul style={{ margin: "6px 0 0", paddingInlineStart: 18 }}>
             {result.errors.map((e) => (
               <li key={e.sourceId}>
-                {e.sourceId}: {e.error?.detail ?? "error"}
+                {e.sourceId}: {e.error?.detail ?? t("search.sourceError")}
               </li>
             ))}
           </ul>

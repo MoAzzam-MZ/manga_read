@@ -435,3 +435,25 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
 
 ### Open questions
 - None new. Per-user settings still require a reader reload to pick up a change made in another tab.
+
+## Phase 8 follow-up 2 (2027-01-02): audit Medium/Low/Info nits
+
+### Changes
+- New `settings/SettingsPersistenceTest` (Testcontainers + `@SpringBootTest`) — `PUT /settings` writes the row to the real `settings` table; a brand-new `SettingsController` instance reads it back (no in-memory state). Closes the auditor Medium (only mocked `@WebMvcTest` existed). Restart survival itself was already verified live (`docker compose restart app`).
+- `SettingsControllerTest.putRejectsUnknownEnumValueWithoutSaving` now also asserts `verify(settings, never()).save(...)`.
+- `pages/Search.tsx` — hardcoded `"error"` fallback replaced with new i18n key `search.sourceError` (EN "error" / AR "خطأ").
+- `lib/i18n.tsx` — removed the unused `settings.saved` and duplicate `library.loading` keys (both languages; parity kept).
+
+### Accepted / not changed
+- Theme: pages use hardcoded dark inline colours, so `data-theme="light"` does not visibly retheme them. Deferred; needs a palette pass, not a phase-8 fix.
+- `{direction}` in `Read.tsx` renders the literal `LTR`/`RTL` enum (standard abbreviation, kept).
+- `registry.get(id)` called twice per source in `UnifiedSearchService` (pre-check + task): the only effect of a deactivate in between is a 404 entry in `errors[]`, not a 500.
+
+### Evidence (real output)
+- `cd backend && ./mvnw -B -o test -Dtest=SettingsControllerTest,SettingsPersistenceTest` → `Tests run: 6, Failures: 0, Errors: 0, Skipped: 0`
+- `cd backend && ./mvnw -B -o verify` → `Tests run: 199, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`
+- `cd frontend && npx vitest run` → `Test Files 7 passed (7)`, `Tests 29 passed (29)`; `npx tsc --noEmit` clean; `npm run build` built
+- Rebuilt + restarted `frontend` image; `GET /` → 200.
+
+### Prober re-run disposition
+- P1–P5 green with 14 groups / 6 genuine `errors[]` entries (D1 fix confirmed); P2 stubbing "requires Builder" — contract already proven by the live `errors[]` attribution and `UnifiedSearchServiceTest`; P3b `height` assumption was a probe typo (`fitMode cover|contain|width`); P3d restart proxy fine (real restart already evidenced above).

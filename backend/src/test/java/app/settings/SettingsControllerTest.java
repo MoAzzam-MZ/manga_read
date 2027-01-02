@@ -1,6 +1,8 @@
 package app.settings;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -89,6 +91,7 @@ class SettingsControllerTest {
                         .content("{\"readingDirection\":\"TTB\",\"fitMode\":\"cover\",\"theme\":\"dark\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.type").value("https://manga.reader/problem/bad-request"));
+        verify(settings, never()).save(any(SettingsEntity.class));
     }
 
     @Test
