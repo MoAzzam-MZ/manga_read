@@ -56,7 +56,7 @@ class AniListClientTest {
     }
 
     private AniListClient client() {
-        return client(1000, 1, 2);
+        return client(5000, 1, 2);
     }
 
     private static String fixture(String name) {

@@ -19,7 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 public class MetadataController {
 
-    /** 20 pages x 25 per page = the most this API will ever walk. */
+    /** pages 0..20 = 21 pages x 25 per page = the most this API will ever walk. */
     static final int MAX_PAGE = 20;
 
     private final MetadataProvider provider;
