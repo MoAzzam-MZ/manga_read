@@ -208,7 +208,6 @@ public class ArchiveSource implements Source {
                 + "&rows=" + size + "&page=" + (page + 1) + "&output=json";
         JSONObject response = object(json(URI.create(url)).get("response"));
         List<WorkSummary> content = new ArrayList<>();
-        long total = response.get("numFound") instanceof Number n ? n.longValue() : 0;
         if (response.get("docs") instanceof JSONArray docs) {
             for (Object o : docs) {
                 if (!(o instanceof JSONObject doc)) {
@@ -226,7 +225,8 @@ public class ArchiveSource implements Source {
                 content.add(new WorkSummary(String.valueOf(work.getId()), title, cover(identifier)));
             }
         }
-        return new Page<>(content, page, size, total);
+        // numFound counts pre-allowlist candidates, so report a page-bounded estimate like ComickAdapter.
+        return new Page<>(content, page, size, (long) page * size + content.size() + (content.size() == size ? 1 : 0));
     }
 
     private Item item(String identifier) {

@@ -195,7 +195,9 @@ class ArchiveSourceTest {
         Files.writeString(allowlistFile, "some-other-item\ncollection:other_collection\n");
         stubSearch(doc("pd-item", "Public Domain", PD_MARK, "comics"));
 
-        assertTrue(source().search("x", 0, 20).content().isEmpty());
+        var page = source().search("x", 0, 20);
+        assertTrue(page.content().isEmpty());
+        assertEquals(0, page.total(), "filtered-out candidates must not leak into total");
     }
 
     @Test

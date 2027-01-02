@@ -364,3 +364,11 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
 
 ### Audit findings intentionally left alone
 - Unused `ItemFile.format`; no comment on `ARCHIVE_BASE_URL` widening the redirect allowlist; Caffeine size/TTL not configurable; `evict()` swallows IO errors without a logger.
+
+### Auditor + prober verdicts (2027-01-02)
+- **Auditor**: all 6 checks PASS; no high/medium issues, no leaked secrets. LOW/INFO items left as recorded above (uncommitted allowlist entry on purpose, ARCHIVE_BASE_URL note only in README, Caffeine limits static, evict() swallows IO errors).
+- **Prober**: P1–P7 ✅ against the live stack with `grandes-detectives-026` allowlisted.
+  - **D3 fixed** (search `total` leaked Archive.org's pre-allowlist `numFound`: excluded query returned `content:[]` with `total:12901`). `ArchiveSource.fetchSearch` now reports the page-bounded estimate used by `ComickAdapter`/`IkenAdapter`: `page*size + content.size() + (content.size()==size ? 1 : 0)`; `rejectsPublicDomainItemNotInAllowlist` asserts `total == 0` for a filtered-out candidate. `./mvnw -B -o test -Dtest=ArchiveSourceTest` → `Tests run: 16, Failures: 0, Errors: 0, Skipped: 0`.
+  - **D1** (first `chapters/4/pages` 504 via nginx, 200 on retry): slow first download of the 83 MB CBZ exceeding the proxy read timeout — infra timing, no code change.
+  - **D2** (routes): `/api/v1/sources/archive/search`, `/sources/archive/works/{id}`, `/works/{id}/chapters`, `/chapters/{id}/pages`, `/chapters/{id}/pages/{index}` — standard `/sources/{id}/...` convention; PROBER_RULES.md not yet updated.
+  - **D4** (two chapters, same number/title, one `.cbz` one `.pdf`): expected; titles carry the format (`(c2c)`), UI labelling is a phase-8 concern.
