@@ -311,3 +311,68 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
 - **Prober**: 8/8 steps ✅ (S1/S2, P1–P6), no deviations. P1 live search returned 12 `isAdult:true` of 25; P4 sanitization scan over the whole body: 0 hits for `<script`, `<iframe`, `on*`, `javascript:`, `data:`, tag set within allowlist, 10 externalLinks. Two cosmetic notes, no action: `total: 5000` is AniList's capped sentinel; the 401 body is pretty-printed while other ProblemDetail bodies are compact.
 - **Auditor**: phase/6 compliant on every check (no isAdult filter in queries, isAdult survives end-to-end, rate-limit + backoff real and tested, UA/timeouts/24h cache, no harvest loop, live test excluded, no secrets). Findings: F1 HIGH pre-existing (MangaBuddy/WeebCentral adult filters — accepted-for-now entry above, follow-up pass needed); F2 MEDIUM fixed (DescriptionSanitizerTest was untracked, now committed); F3 LOW accepted (`resultsAreCachedFor24Hours` asserts dedupe, not the 24h expiry value); F4 LOW fixed (comment off-by-one 20→21 pages).
 - **Flake fixed**: full `./mvnw -B verify` hit a 1000ms test timeout in `AniListClientTest.emptySearchReturnsEmptyPage` under load (passed alone). Default test client timeout raised 1000→5000 ms (the dedicated timeout test uses its own 300ms client). Re-run: `Tests run: 166, Failures: 0, Errors: 0, Skipped: 0` (164 + the 2 sanitizer tests).
+
+## Phase 7 (Archive.org source)
+
+**Date:** 2027-01-02
+
+### Changes
+- `source/ArchiveSource` — `@Component` `Source` bean (`id = "archive"`, type `archive`), picked up by `SourceRegistry` with no controller change.
+  - Search: `GET {base}/advancedsearch.php?q=<q> AND mediatype:texts&fl[]=identifier,title,licenseurl,collection&rows=<size>&page=<1-based>&output=json`, capped at 50 rows.
+  - Details/chapters from `GET {base}/metadata/{id}` (title, licenseurl, collection, files); chapters are the item's `.cbz`/`.pdf` files, natural-sorted, persisted via `ChapterRepository`.
+  - Pages/bytes reuse `ComicFile` (extracted from `LocalSource`, which now calls the same helper — no behaviour change).
+  - Two-condition gate, both required: `licenseurl` is a Creative Commons public-domain licence (mark 1.0, CC0, legacy `/licenses/publicdomain/`) **and** the identifier or one of its collections is in the allowlist file (`collection:<name>` entries). Allowlist is re-read per call and fails closed (missing/unreadable = nothing visible).
+  - Downloads cached under `ARCHIVE_CACHE_DIR` with SHA-256 filenames; cap `manga.source.archive.cache-mb` evicts least-recently-used first, never the file just fetched.
+  - HTTP: `User-Agent: manga-reader/0.1.0`, redirects followed manually only to `archive.org` / `*.archive.org` / the configured base host (max 5 hops), 5xx retried with exponential backoff, 429 → `RateLimitedException`, timeouts → `UpstreamTimeoutException`, 404 → `NotFoundException`; JSON responses cached 1h (Caffeine).
+- `source/ComicFile` — shared CBZ/PDF page listing and byte extraction moved out of `LocalSource` (zip-entry safety checks, entry/size caps, PDF render limits unchanged).
+- `application.properties` — `manga.source.archive.*` block (base-url, allowlist-file, cache-dir, cache-mb, timeout-ms, backoff-ms, max-retries).
+- `archive-allowlist.txt` at repo root — ships empty; `docker-compose.yml` mounts it read-only and sets `ARCHIVE_ALLOWLIST_FILE`. `archive-cache/` added to `.gitignore`.
+- README — "Archive.org source" section (gate rules, allowlist format, settings).
+- Tests: `ArchiveSourceTest` (16 WireMock tests) — full flow, allowlist gate (5 cases), redirect in-host vs out-of-host, 429, 5xx retry success and exhaustion, timeout, 404, cache eviction at cap.
+
+### Evidence (real output)
+- `./mvnw -B test -Dtest=ArchiveSourceTest` → `Tests run: 16, Failures: 0, Errors: 0, Skipped: 0`
+- `./mvnw -B verify` → `Tests run: 182, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`
+
+### Open questions
+- No live archive.org probe was run in this pass (WireMock only).
+
+## Phase 7 follow-up (2027-01-02)
+
+### Stale image root cause (prober P1/P2 FAIL)
+- The running Docker image predated the phase-7 commit; the source was correct but the jar had no `app.source.ArchiveSource`. Fixed with `docker compose build --no-cache app` then `docker compose up -d app`; `GET /api/v1/health` → 200. (The no-cache build took ~20 min because Maven re-downloaded deps at ~2 kB/s; it succeeds if you wait.)
+
+### P1 / P2 live re-probe (after rebuild)
+- P1 `GET /api/v1/sources` → 200, contains `{"id":"archive","name":"Archive.org","type":"archive","active":true}`.
+- P2 `GET /api/v1/sources/archive/search?q=grandes+detectives+026` → 200 `{"content":[],"page":0,"size":20,"total":1}` (route exists; fail-closed under the empty allowlist).
+- **Route note for prober**: the expected route is `/api/v1/sources/archive/search`; `/api/v1/archive/search` never existed. Re-probe using the standard `/api/v1/sources/{id}/...` convention.
+
+### Allowlist precondition for P2–P7
+- With one public-domain identifier added to the local `archive-allowlist.txt` (`grandes-detectives-026`, licenseurl `https://creativecommons.org/publicdomain/mark/1.0/`, collection `comics_inbox`, files: .cbz 83 MB + .pdf 18.7 MB), the full live chain was verified without a restart (the file is re-read per call and is bind-mounted into the container):
+  - search (`size=10` to bypass the 1h cached empty result for the earlier key) → 200, 1 item `{"id":"2","title":"Grandes Detectives 026 (Export Newspaper Service, 1958)",…}`.
+  - `GET /sources/archive/works/2` → 200 details; `GET /sources/archive/works/2/chapters` → 200, 2 chapters (id 4 `.cbz`, id 5 `.pdf`).
+  - `GET /sources/archive/chapters/5/pages` → 200, 36 pages after downloading the 18.7 MB PDF (~35 s); `GET /sources/archive/chapters/5/pages/0` → 200 `image/png` 3180 bytes (576×826). The 10 s request timeout did not abort the download.
+  - The CBZ chapter (id 4, 83 MB) was not downloaded.
+- **Precondition**: the prober needs ≥1 public-domain identifier in the local allowlist to verify P2–P7. The entry is left in the working tree **uncommitted**; the shipped template stays empty.
+
+### Test changes (committed)
+- `SourceContractTest` (abstract): one flow test — search → details → chapters → pages → pageBytes → openPage; `LocalSourceContractTest` and `ArchiveSourceContractTest` run it against both sources.
+- `ArchiveSourceTest.downloadCacheEvictsOldestFileAtCap`: pins the first file's mtime 60 s in the past and asserts the survivor is not the first file (was: only checked that one file remains).
+
+### Evidence
+- `cd backend && ./mvnw -B -o verify` → `Tests run: 184, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS` (was 182).
+
+### Audit findings intentionally left alone
+- Unused `ItemFile.format`; no comment on `ARCHIVE_BASE_URL` widening the redirect allowlist; Caffeine size/TTL not configurable; `evict()` swallows IO errors without a logger.
+
+### Auditor + prober verdicts (2027-01-02)
+- **Auditor**: all 6 checks PASS; no high/medium issues, no leaked secrets. LOW/INFO items left as recorded above (uncommitted allowlist entry on purpose, ARCHIVE_BASE_URL note only in README, Caffeine limits static, evict() swallows IO errors).
+- **Prober**: P1–P7 ✅ against the live stack with `grandes-detectives-026` allowlisted.
+  - **D3 fixed** (search `total` leaked Archive.org's pre-allowlist `numFound`: excluded query returned `content:[]` with `total:12901`). `ArchiveSource.fetchSearch` now reports the page-bounded estimate used by `ComickAdapter`/`IkenAdapter`: `page*size + content.size() + (content.size()==size ? 1 : 0)`; `rejectsPublicDomainItemNotInAllowlist` asserts `total == 0` for a filtered-out candidate. `./mvnw -B -o test -Dtest=ArchiveSourceTest` → `Tests run: 16, Failures: 0, Errors: 0, Skipped: 0`.
+  - **D1** (first `chapters/4/pages` 504 via nginx, 200 on retry): slow first download of the 83 MB CBZ exceeding the proxy read timeout — infra timing, no code change.
+  - **D2** (routes): `/api/v1/sources/archive/search`, `/sources/archive/works/{id}`, `/works/{id}/chapters`, `/chapters/{id}/pages`, `/chapters/{id}/pages/{index}` — standard `/sources/{id}/...` convention; PROBER_RULES.md not yet updated.
+  - **D4** (two chapters, same number/title, one `.cbz` one `.pdf`): expected; titles carry the format (`(c2c)`), UI labelling is a phase-8 concern.
+
+### Full suite after D3 fix
+- `cd backend && ./mvnw -B -o verify` → `Tests run: 184, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`
+- `cd frontend && npm test` → `Test Files  5 passed (5)`, `Tests  22 passed (22)`

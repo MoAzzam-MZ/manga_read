@@ -1,0 +1,6 @@
+# Archive.org allowlist. Starts EMPTY on purpose: nothing from archive.org is
+# shown until you add an entry here (an item must also be public domain).
+#
+# One entry per line. Blank lines and lines starting with # are ignored.
+#   <identifier>            an item, e.g. grandes-detectives-026
+#   collection:<name>       every item in that collection, e.g. collection:comics_inbox
