@@ -1,6 +1,8 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Routes, Route } from "react-router-dom";
 import { ProtectedRoute } from "./lib/auth-guard";
+import { I18nProvider } from "./lib/i18n";
+import { loadSettings } from "./lib/settings";
 
 const Login = lazy(() => import("./pages/Login"));
 const Home = lazy(() => import("./pages/Home"));
@@ -13,8 +15,13 @@ const History = lazy(() => import("./pages/History"));
 const Settings = lazy(() => import("./pages/Settings"));
 
 export default function App() {
+  useEffect(() => {
+    void loadSettings();
+  }, []);
+
   return (
-    <Suspense fallback={null}>
+    <I18nProvider>
+      <Suspense fallback={null}>
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
@@ -28,6 +35,7 @@ export default function App() {
           <Route path="/settings" element={<Settings />} />
         </Route>
       </Routes>
-    </Suspense>
+      </Suspense>
+    </I18nProvider>
   );
 }

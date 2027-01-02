@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { request, saveProgress } from "../lib/api";
+import { useI18n } from "../lib/i18n";
+import { getSettings } from "../lib/settings";
 
 type PageRef = { index: number; url: string };
 type ChapterProgress = { chapterId: number; workId?: number; pageIndex: number; completed: boolean };
@@ -9,6 +11,12 @@ type TranslationBox = { x: number; y: number; w: number; h: number; text: string
 type Translation = { boxes: TranslationBox[]; sourceLang: string; skipped: boolean; cached: boolean };
 
 const SAVE_DELAY_MS = 1000;
+
+function fitStyle(mode: string): React.CSSProperties {
+  if (mode === "width") return { width: "100%" };
+  if (mode === "contain") return { maxHeight: "100%", objectFit: "contain" };
+  return { maxHeight: "100%", objectFit: "cover" };
+}
 
 function etagKey(sourceId: string, chapterId: string, index: number) {
   return `etag:${sourceId}:${chapterId}:${index}`;
@@ -31,12 +39,15 @@ function writeEtag(key: string, value: string) {
 export default function Read() {
   const { sourceId = "", chapterId = "" } = useParams();
   const navigate = useNavigate();
+  const { t } = useI18n();
+  // Read the cached settings synchronously so the first paint has the right direction/fit.
+  const [fitMode] = useState(() => getSettings().fitMode);
 
   const [pages, setPages] = useState<PageRef[]>([]);
   const [index, setIndex] = useState(0);
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [mode, setMode] = useState<"paged" | "strip">("paged");
-  const [direction, setDirection] = useState<"LTR" | "RTL">("LTR");
+  const [direction, setDirection] = useState<"LTR" | "RTL">(() => getSettings().readingDirection);
   const [completed, setCompleted] = useState(false);
   const [urls, setUrls] = useState<Record<number, string>>({});
   const [translate, setTranslate] = useState(false);
@@ -313,7 +324,7 @@ export default function Read() {
     >
       <div data-testid="reader-toolbar">
         <button type="button" onClick={() => setMode(mode === "paged" ? "strip" : "paged")}>
-          {mode === "paged" ? "Long strip" : "Paged"}
+          {mode === "paged" ? t("read.strip") : t("read.paged")}
         </button>
         <button type="button" onClick={() => setDirection(direction === "LTR" ? "RTL" : "LTR")}>
           {direction}
@@ -321,20 +332,20 @@ export default function Read() {
         <span data-testid="reader-index">{index}</span>
         <span data-testid="reader-total">{pages.length}</span>
         <button type="button" onClick={goPrev} disabled={index === 0}>
-          Previous
+          {t("read.previous")}
         </button>
         <button type="button" onClick={goNext}>
-          Next
+          {t("read.next")}
         </button>
         <button
           type="button"
           data-testid="translate-toggle"
           onClick={() => setTranslate((v) => !v)}
         >
-          {translate ? "إيقاف الترجمة" : "ترجمة"}
+          {translate ? t("read.stopTranslate") : t("read.translate")}
         </button>
         {translate && translations[index]?.skipped && (
-          <span data-testid="translation-skipped">الصفحة بالعربية بالفعل</span>
+          <span data-testid="translation-skipped">{t("read.alreadyArabic")}</span>
         )}
       </div>
 
@@ -352,8 +363,8 @@ export default function Read() {
                 key={index}
                 data-testid={`reader-page-${index}`}
                 src={urls[index] ?? pageUrl(index)}
-                alt={`Page ${index + 1}`}
-                style={{ maxWidth: "100%", display: "block" }}
+                alt={t("read.pageAlt", { n: index + 1 })}
+                style={{ maxWidth: "100%", display: "block", ...fitStyle(fitMode) }}
               />
               {translate &&
                 (translations[index]?.boxes ?? []).map((box, i) => (
@@ -394,7 +405,7 @@ export default function Read() {
               key={p.index}
               data-testid={`reader-page-${p.index}`}
               src={urls[p.index] ?? pageUrl(p.index)}
-              alt={`Page ${p.index + 1}`}
+              alt={t("read.pageAlt", { n: p.index + 1 })}
               style={{ display: "block", width: "100%" }}
             />
           ))}

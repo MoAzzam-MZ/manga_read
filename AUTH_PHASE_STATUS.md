@@ -379,3 +379,35 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
 
 ## Phase 7 merged
 - PR #4 (phase/7 → main) merged 2027-01-02, merge commit `9f27bc4`.
+
+## Phase 8 (Unified search, settings, i18n) — in progress
+
+**Date:** 2027-01-02 · **Branch:** `phase/8` (not pushed)
+
+### Changes
+- Backend (already present, wired + verified this pass):
+  - `search/UnifiedSearchService` + `UnifiedSearchController` — `GET /api/v1/search?q=&page=&size=` fans out to every active `Source` + AniList with a shared `manga.search.timeout-ms` (5000) deadline; response `{query,page,size,groups[{sourceId,kind,type,items,total}],errors[{sourceId,error}]}`; a failing/timed-out source becomes an `errors[]` entry (RFC 9457 ProblemDetail), never a 500. Blank `q` / bad page/size → 400.
+  - `settings/SettingsController` — `GET /api/v1/settings` (defaults when no row: LTR/cover/dark), `PUT /api/v1/settings` full replace with enum validation (400 on bad values), per-user row in the `settings` table.
+- Frontend:
+  - `lib/i18n.tsx` — EN/AR dictionary with compile-time `Record<MessageKey,string>` parity, `I18nProvider`, `useI18n`, sets `<html lang dir>` (ar → rtl).
+  - `lib/settings.ts` — module cache `getSettings()`, `loadSettings()`, `saveSettings()`, `applyTheme()` (sets `data-theme` + `color-scheme`).
+  - `components/LanguageSwitcher.tsx` — EN/Arabic select using `setLang`.
+  - `pages/Login`, `History`, `Library`, `Read` converted to `t()`; EN output unchanged; `Read` reads `getSettings()` synchronously for initial `readingDirection` and `fitMode` (fit applied to the paged image).
+  - `pages/Search.tsx` — query form, `GET /v1/search`, dynamic tabs (All + one per returned group), partial-failure banner (`errors[]` sourceId + `error.detail`), loading/empty/error states, links `/work/{sourceId}/{id}` (sources) and `/meta/{id}` (anilist, `kind=metadata`), 18+ badge.
+  - `pages/Settings.tsx` — loads `GET /v1/settings`, every change PUTs immediately and applies the theme live, `LanguageSwitcher`, loading/error+retry/save-error states.
+  - `App.tsx` — wrapped in `I18nProvider`, calls `loadSettings()` on mount.
+  - Tests added: `pages/Search.test.tsx` (4), `pages/Settings.test.tsx` (3, incl. Arabic → `document.documentElement.dir === "rtl"`).
+
+### Evidence (real output)
+- `cd frontend && npm test` → `Test Files  7 passed (7)`, `Tests  29 passed (29)` (22 before + 7 new).
+- `cd frontend && npm run build` → tsc clean, vite build ok.
+- `cd backend && ./mvnw -B -o verify` → `Tests run: 197, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`.
+- Live (rebuilt `app` and `frontend` images, compose stack):
+  - `GET /api/v1/search?q=one` → **200**, groups for all sources + `anilist` (25 items), and `errors[]` non-empty for failing/stubbed upstreams, e.g. `madox-lionz 502 "…HTTP 403…"`, `5610655855358487221 404 "No adapter for source type: tachiyomi"` (the "stubbed source" case). `GET /api/v1/search?q=` → 400 `q must not be blank`.
+  - `PUT /api/v1/settings {"readingDirection":"RTL","fitMode":"contain","theme":"light"}` → 200 echoed; invalid `readingDirection:"UP"` → 400 `readingDirection must be LTR|RTL, fitMode cover|contain|width, theme dark|light`.
+  - `docker compose restart app`, re-login, `GET /api/v1/settings` → `{"readingDirection":"RTL","fitMode":"contain","theme":"light"}` (survives restart). Reset back to LTR/cover/dark afterwards.
+  - Arabic RTL verified by the Settings unit test (`dir === "rtl"`); no live browser check (Playwright MCP server failed to connect).
+
+### Open questions
+- Unified search fans out to every persisted Tachiyomi-style source id, which have no adapter → they show up in `errors[]` on every search (noisy banner). Consider limiting fan-out to registry sources with an adapter (out of scope here).
+- Settings are per authenticated user (`Principal`); the reader uses the module cache so a settings change made in another tab needs a reload to reach an open reader.

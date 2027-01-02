@@ -1,3 +1,6 @@
+import { useI18n } from "../lib/i18n";
+
 export default function Meta() {
-  return <div data-testid="page-meta">Meta page (stub)</div>;
+  const { t } = useI18n();
+  return <div data-testid="page-meta">{t("meta.stub")}</div>;
 }
