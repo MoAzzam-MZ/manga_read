@@ -1,0 +1,19 @@
+{
+  "data": {
+    "Media": {
+      "id": 88268,
+      "title": { "romaji": "Kocchi Muite! Sensei", "english": "Look This Way, Teacher!", "native": "こっちむいて！先生" },
+      "description": "<p>Hello <b>world</b><script>alert('x')</script> <a href=\"https://example.com\" onclick=\"steal()\">link</a></p><iframe src=\"https://evil.test\"></iframe><img src=x onerror=alert(1)>",
+      "coverImage": { "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/88268.jpg" },
+      "isAdult": true,
+      "genres": ["Romance", "Slice of Life"],
+      "status": "RELEASING",
+      "chapters": 12,
+      "siteUrl": "https://anilist.co/manga/88268",
+      "externalLinks": [
+        { "site": "MangaUpdates", "url": "https://www.mangaupdates.com/series.html?id=1", "type": "MANGA" },
+        { "site": "Official Site", "url": "https://example.com/official", "type": "OTHER" }
+      ]
+    }
+  }
+}

@@ -247,3 +247,67 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
 - P12: `PUT /library/10/tracking {"chaptersRead":5}` → 200 `chaptersRead: 5`; `{9}` → 9; `{5}` → 5 (stored value honoured verbatim).
 - P17: chapter 1 had no history row — `PUT /progress/local/1 {"pageIndex":0,"completed":false}` then `{completed:true}` → `chaptersRead` 5→6 and history row created (`readAt 21:32:47Z`); reopen + complete again → stays 6, `readAt 21:32:58Z` bumped, no double count.
 - Tests: `./mvnw -B verify` → Tests run: 148, Failures: 0, Errors: 0, BUILD SUCCESS.
+
+## Phase 6 (AniList metadata)
+
+**Date:** 2027-01-02
+
+### Changes
+- `metadata/MetadataProvider` — interface (NOT a `Source`): `MediaSummary(id,title,coverUrl,isAdult)`, `MediaDetails(id,title,description,coverUrl,isAdult,genres,status,chapters,siteUrl,externalLinks)`, `ExternalLink(site,url,type)`; reuses `app.source.Page`.
+- `metadata/AniListClient` — `@Component` POSTing GraphQL to `https://graphql.anilist.co` (`metadata.anilist.url`, overridable via `ANILIST_URL`).
+  - Search query: `Page { pageInfo { total hasNextPage } media(search:$search, type:MANGA) { id title coverImage isAdult } }`, deliberately **no `isAdult` filter** so adult titles are returned and flagged. perPage fixed to 25 (AniList's max; the project-wide 50 cap cannot apply).
+  - Media-by-id query: `isAdult`, `description(asHtml:true)`, `genres`, `status`, `chapters`, `siteUrl`, `externalLinks{site url type}`, `coverImage`, `title`.
+  - Rate limiting: reads `X-RateLimit-Remaining` / `X-RateLimit-Reset` (Unix seconds); when remaining is 0 it waits for the reset (single wait capped at 60s, then `RateLimitedException`). `Retry-After` on 429 (retried); 429 exhausted → `RateLimitedException`.
+  - 5xx exponential backoff (`metadata.anilist.backoff-ms`, default 250), `metadata.anilist.max-retries` (default 2); timeouts (`metadata.anilist.timeout-ms`, default 10000) → `UpstreamTimeoutException`; malformed JSON / GraphQL errors → `UpstreamFailedException`; 404 → `NotFoundException`.
+  - 24h Caffeine cache (max 2000) keyed by search/q/page and by media id. `User-Agent: manga-reader/0.1.0`. Description sanitized via `DescriptionSanitizer`.
+- `metadata/DescriptionSanitizer` — jsoup allowlist (`p,br,b,strong,i,em,u,a[href],ul,ol,li,blockquote`; `href` only http/https); strips `script`/`iframe`/`on*`/`javascript:`.
+- `metadata/MetadataController` — `GET /metadata/search?q=&page=` (0-based page, `q` required non-blank, page 0..20 — no bulk harvesting) and `GET /metadata/{anilistId}` returning `externalLinks`.
+- `application.properties` — appended `metadata.anilist.*` block (`metadata.anilist.url=${ANILIST_URL:https://graphql.anilist.co}`, `timeout-ms=10000`, `backoff-ms=250`, `max-retries=2`).
+- `pom.xml` — test-scope `org.wiremock:wiremock-standalone:3.13.3`; surefire `<excludedGroups>${surefire.excludedGroups}</excludedGroups>` with property `surefire.excludedGroups=live` so `-Dsurefire.excludedGroups=` runs the live test locally.
+- Tests: `AniListClientTest` (11 WireMock tests: success incl. `isAdult:true` surviving + request body has no `isAdult` filter and page 0→1, empty, 429 `Retry-After` backoff proven, repeated 429 → `RateLimitedException`, 500 retried 3× → `UpstreamFailedException`, timeout → `UpstreamTimeoutException`, malformed → `UpstreamFailedException`, 404 → `NotFoundException`, detail sanitizes script/iframe/onclick/onerror and returns 2 externalLinks, cache → 2 requests for 4 calls, exhausted budget waits for `X-RateLimit-Reset`), `MetadataControllerTest` (5 MockMvc tests incl. `$.isAdult true` in JSON and `externalLinks`), `AniListLiveTest` (`@Tag("live")`, real AniList: search "teacher" includes an `isAdult:true` title; byId 30002 returns sanitized description and non-empty `externalLinks`).
+- Fixtures in `backend/src/test/resources/wiremock/`: `search-success.json` (isAdult true + false), `search-empty.json`, `detail-success.json` (script/iframe/on* payload + 2 externalLinks), `rate-limited-429.json`, `server-error.json`, `malformed.json`.
+
+### Evidence (real output)
+- `./mvnw -B test -Dtest='AniListClientTest,MetadataControllerTest'` → 16 tests, 0 failures, 0 errors.
+- `./mvnw -B test -Dtest='AniListLiveTest' -Dsurefire.excludedGroups=` → 2 tests, 0 failures (real AniList; adult title flagged `isAdult`; `externalLinks` returned for id 30002).
+- Full suite: `cd backend && ./mvnw -B verify` (live excluded by default) →
+  ```
+  [INFO] Results:
+  [INFO]
+  [INFO] Tests run: 164, Failures: 0, Errors: 0, Skipped: 0
+  [INFO]
+  [INFO] BUILD SUCCESS
+  ```
+- `cd frontend && npm test` →
+  ```
+   Test Files  5 passed (5)
+        Tests  22 passed (22)
+  ```
+
+### Open questions / doc conflicts
+- AniList's docs now say the API is in a degraded state limited to 30 req/min (normally 90). We honour the response headers instead of hard-coding 30.
+- Docs say `Page.media.perPage` max is 25, not 50 — the project-wide page-size cap cannot apply here; perPage is fixed at 25.
+- Docs say `description` defaults to markdown and comes back as HTML only with `asHtml: true`; we request HTML and sanitize it through an allowlist.
+- Our `/metadata/search` `page` is 0-based and maps to AniList's 1-based page (the client adds 1 before sending).
+- `X-RateLimit-Reset` is a Unix timestamp in seconds (we multiply by 1000 for epoch millis).
+
+## Phase 6 follow-up (2027-01-02): sanitizer protocol test, no-cache rebuild, adult-filter decision
+
+- **Sanitizer protocol test** (`DescriptionSanitizerTest`, 2 tests): `javascript:` and `data:` hrefs are stripped while an `https:` href survives; blank/null pass through. The only previously reasoning-only branch (protocol allowlist, check 4) is now backed by a test. `./mvnw -B test -Dtest=DescriptionSanitizerTest` → 2 tests, 0 failures.
+- **No-cache rebuild + re-probe**: `docker compose build --no-cache app && docker compose up -d app`. The running jar now contains `BOOT-INF/classes/app/metadata/*` (8 classes, incl. `DescriptionSanitizer.class`) — the previous image predated the phase-6 commit. Black-box P1–P6 results below.
+- **Accepted for now — pre-existing adult filters**: `MangaBuddyAdapter.search` skips `isAdult/isUncensored` items and `WeebCentralAdapter.search` sends `adult=False`, so those two sources drop adult works from results. This predates phase/6 and contradicts the spec's "adult titles are returned and flagged" direction, but it is out of phase/6's diff. Accepted for now; fix belongs to a dedicated pass over the source adapters (mirror the AniList approach: return and flag, let the caller filter).
+
+### P1–P6 re-probe (2027-01-02, after no-cache rebuild; live stack at :8080, fresh session)
+- S1 `GET /auth/csrf` → 200; S2 `POST /auth/login` → 200.
+- P1 `GET /metadata/search?q=teacher&page=0` → 200, 25 items, **12 `isAdult:true`** (live AniList; no adult filter applied).
+- P2 `GET /metadata/search` (no `q`) → 400 `…/bad-request`.
+- P3 `GET /metadata/search?q=teacher&page=21` → 400 `…/bad-request` (bounded page index).
+- P4 `GET /metadata/30002` → 200; description is allowlisted HTML (`<p>…`), no `<script`/`<iframe`/`on*`, no `javascript:`/`data:` hrefs; 10 `externalLinks`; `isAdult:false`.
+- P5 `GET /metadata/999999999` → 404 `{"detail":"Unknown AniList media","type":"…/not-found"}`.
+- P6 unauthenticated `GET /metadata/search?q=teacher` → 401 `…/unauthorized`.
+- Not covered: frontend metadata UI (phase 6 is backend-only), and the metadata endpoints have no upstream-failure drill in the live stack (covered by `AniListClientTest` WireMock cases).
+
+### Auditor + prober verdicts (2027-01-02)
+- **Prober**: 8/8 steps ✅ (S1/S2, P1–P6), no deviations. P1 live search returned 12 `isAdult:true` of 25; P4 sanitization scan over the whole body: 0 hits for `<script`, `<iframe`, `on*`, `javascript:`, `data:`, tag set within allowlist, 10 externalLinks. Two cosmetic notes, no action: `total: 5000` is AniList's capped sentinel; the 401 body is pretty-printed while other ProblemDetail bodies are compact.
+- **Auditor**: phase/6 compliant on every check (no isAdult filter in queries, isAdult survives end-to-end, rate-limit + backoff real and tested, UA/timeouts/24h cache, no harvest loop, live test excluded, no secrets). Findings: F1 HIGH pre-existing (MangaBuddy/WeebCentral adult filters — accepted-for-now entry above, follow-up pass needed); F2 MEDIUM fixed (DescriptionSanitizerTest was untracked, now committed); F3 LOW accepted (`resultsAreCachedFor24Hours` asserts dedupe, not the 24h expiry value); F4 LOW fixed (comment off-by-one 20→21 pages).
+- **Flake fixed**: full `./mvnw -B verify` hit a 1000ms test timeout in `AniListClientTest.emptySearchReturnsEmptyPage` under load (passed alone). Default test client timeout raised 1000→5000 ms (the dedicated timeout test uses its own 300ms client). Re-run: `Tests run: 166, Failures: 0, Errors: 0, Skipped: 0` (164 + the 2 sanitizer tests).
