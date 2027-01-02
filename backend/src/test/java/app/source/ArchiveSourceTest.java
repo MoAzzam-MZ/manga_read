@@ -10,6 +10,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.verify;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -23,6 +24,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -341,10 +343,20 @@ class ArchiveSourceTest {
         String workId = tight.search("x", 0, 20).content().get(0).id();
         List<Source.ChapterSummary> chs = tight.chapters(workId);
         tight.pages(chs.get(0).id());
+        Path first = onlyCachedFile();
+        // pin the LRU order so mtime granularity can't tie the two files
+        Files.setLastModifiedTime(first, FileTime.fromMillis(System.currentTimeMillis() - 60_000));
         tight.pages(chs.get(1).id());
 
+        // the newest file survives; the older one is the one evicted
+        assertNotEquals(first.getFileName(), onlyCachedFile().getFileName());
+    }
+
+    private Path onlyCachedFile() throws IOException {
         try (var files = Files.list(cacheDir)) {
-            assertEquals(1, files.filter(Files::isRegularFile).count());
+            List<Path> all = files.filter(Files::isRegularFile).toList();
+            assertEquals(1, all.size());
+            return all.get(0);
         }
     }
 
