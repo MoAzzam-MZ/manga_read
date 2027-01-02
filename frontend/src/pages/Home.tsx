@@ -1,3 +1,6 @@
+import { useI18n } from "../lib/i18n";
+
 export default function Home() {
-  return <div data-testid="page-home">Home page (stub)</div>;
+  const { t } = useI18n();
+  return <div data-testid="page-home">{t("home.stub")}</div>;
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { request } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 
 type HistoryItem = {
   id: number;
@@ -15,6 +16,7 @@ type HistoryItem = {
 type HistoryPage = { content: HistoryItem[]; page: number; size: number; total: number };
 
 export default function History() {
+  const { t } = useI18n();
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -27,11 +29,11 @@ export default function History() {
       if (!res.ok) throw new Error("failed");
       setItems(((await res.json()) as HistoryPage).content);
     } catch {
-      setError("Could not load history.");
+      setError(t("history.error"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
@@ -45,13 +47,13 @@ export default function History() {
   return (
     <div style={{ padding: 16, background: "#0b0d10", color: "#e6e6e6", minHeight: "100vh" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-        <h1 style={{ fontSize: 20, margin: 0 }}>History</h1>
-        <Link to="/library" style={{ color: "#7fb2ff" }}>Library</Link>
+        <h1 style={{ fontSize: 20, margin: 0 }}>{t("history.title")}</h1>
+        <Link to="/library" style={{ color: "#7fb2ff" }}>{t("history.library")}</Link>
       </div>
 
-      {loading && <p>Loading…</p>}
+      {loading && <p>{t("common.loading")}</p>}
       {error && <p role="alert" style={{ color: "#ff8a80" }}>{error}</p>}
-      {!loading && !error && items.length === 0 && <p style={{ opacity: 0.7 }}>No chapters read yet.</p>}
+      {!loading && !error && items.length === 0 && <p style={{ opacity: 0.7 }}>{t("history.empty")}</p>}
 
       {!loading && !error && items.map((h) => (
         <article
@@ -59,16 +61,16 @@ export default function History() {
           style={{ background: "#14161a", borderRadius: 10, padding: 12, marginBottom: 8, display: "flex", gap: 12, alignItems: "center" }}
         >
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 600 }}>{h.workTitle ?? `Work ${h.workId}`}</div>
+            <div style={{ fontWeight: 600 }}>{h.workTitle ?? t("history.workFallback", { id: h.workId })}</div>
             <div style={{ opacity: 0.7, fontSize: 13 }}>
-              {h.chapterTitle ?? `Chapter ${h.chapterNumber ?? h.chapterId}`} · {new Date(h.readAt).toLocaleString()}
+              {h.chapterTitle ?? t("history.chapterFallback", { n: h.chapterNumber ?? h.chapterId })} · {new Date(h.readAt).toLocaleString()}
             </div>
           </div>
           <button
             onClick={() => void remove(h.id)}
             style={{ padding: "6px 8px", borderRadius: 8, border: "none", background: "#1c2026", color: "#e6e6e6", cursor: "pointer" }}
           >
-            Remove
+            {t("common.remove")}
           </button>
         </article>
       ))}

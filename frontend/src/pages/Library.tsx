@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { request } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 
 type Category = { id: number; name: string };
 type Entry = {
@@ -19,6 +20,7 @@ type LibraryPage = { content: Entry[]; page: number; size: number; total: number
 const box: React.CSSProperties = { background: "#14161a", color: "#e6e6e6", borderRadius: 10, padding: 12 };
 
 export default function Library() {
+  const { t } = useI18n();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [category, setCategory] = useState("");
@@ -42,11 +44,11 @@ export default function Library() {
       setEntries(page.content);
       setCategories((await categoriesRes.json()) as Category[]);
     } catch {
-      setError("Could not load the library.");
+      setError(t("library.error"));
     } finally {
       setLoading(false);
     }
-  }, [category, sort]);
+  }, [category, sort, t]);
 
   useEffect(() => {
     void load();
@@ -82,9 +84,9 @@ export default function Library() {
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 16, padding: 16, background: "#0b0d10", color: "#e6e6e6", minHeight: "100vh" }}>
       <aside style={{ ...box, flex: "1 1 180px", minWidth: 160 }}>
-        <div style={{ fontWeight: 600, marginBottom: 8 }}>Categories</div>
-        <button style={chip(category === "")} onClick={() => setCategory("")}>All</button>
-        <button style={chip(category === "none")} onClick={() => setCategory("none")}>Uncategorized</button>
+        <div style={{ fontWeight: 600, marginBottom: 8 }}>{t("library.categories")}</div>
+        <button style={chip(category === "")} onClick={() => setCategory("")}>{t("library.all")}</button>
+        <button style={chip(category === "none")} onClick={() => setCategory("none")}>{t("library.uncategorized")}</button>
         {categories.map((c) => (
           <button key={c.id} style={chip(category === String(c.id))} onClick={() => setCategory(String(c.id))}>
             {c.name}
@@ -92,49 +94,49 @@ export default function Library() {
         ))}
         <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
           <input
-            aria-label="New category"
+            aria-label={t("library.newCategory")}
             value={newCategory}
             onChange={(e) => setNewCategory(e.target.value)}
-            placeholder="New category"
+            placeholder={t("library.newCategory")}
             style={{ ...box, flex: 1, padding: 6 }}
           />
-          <button style={chip(false)} onClick={() => void addCategory()}>Add</button>
+          <button style={chip(false)} onClick={() => void addCategory()}>{t("library.add")}</button>
         </div>
       </aside>
 
       <main style={{ flex: "3 1 320px", minWidth: 0 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
-          <h1 style={{ fontSize: 20, margin: 0 }}>Library</h1>
+          <h1 style={{ fontSize: 20, margin: 0 }}>{t("library.title")}</h1>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)} style={{ ...box, padding: 6 }}>
-              <option value="added">Recently added</option>
-              <option value="title">Title</option>
+            <select aria-label={t("library.sort")} value={sort} onChange={(e) => setSort(e.target.value)} style={{ ...box, padding: 6 }}>
+              <option value="added">{t("library.sortAdded")}</option>
+              <option value="title">{t("library.sortTitle")}</option>
             </select>
-            <Link to="/history" style={{ color: "#7fb2ff" }}>History</Link>
+            <Link to="/history" style={{ color: "#7fb2ff" }}>{t("library.history")}</Link>
           </div>
         </div>
 
-        {loading && <p>Loading…</p>}
+        {loading && <p>{t("common.loading")}</p>}
         {error && <p role="alert" style={{ color: "#ff8a80" }}>{error}</p>}
-        {!loading && !error && entries.length === 0 && <p style={{ opacity: 0.7 }}>Nothing in the library yet.</p>}
+        {!loading && !error && entries.length === 0 && <p style={{ opacity: 0.7 }}>{t("library.empty")}</p>}
 
         {!loading && !error && entries.map((e) => (
           <article key={e.id} style={{ ...box, display: "flex", gap: 12, marginBottom: 8 }}>
             {e.coverUrl && <img src={e.coverUrl} alt="" style={{ width: 56, height: 80, objectFit: "cover", borderRadius: 6 }} />}
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 600 }}>{e.title ?? `AniList ${e.anilistId}`}</div>
+              <div style={{ fontWeight: 600 }}>{e.title ?? t("library.anilistFallback", { id: e.anilistId ?? "" })}</div>
               <div style={{ opacity: 0.7, fontSize: 13 }}>
-                {e.chaptersRead} chapters read{e.category ? ` · ${e.category.name}` : ""}
+                {t("library.chaptersRead", { n: e.chaptersRead })}{e.category ? ` · ${e.category.name}` : ""}
               </div>
               <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                <select aria-label="Status" value={e.status} onChange={(ev) => void setStatus(e.id, ev.target.value)} style={{ ...box, padding: 4 }}>
-                  <option value="reading">Reading</option>
-                  <option value="completed">Completed</option>
-                  <option value="plan_to_read">Plan to read</option>
-                  <option value="on_hold">On hold</option>
-                  <option value="dropped">Dropped</option>
+                <select aria-label={t("library.status")} value={e.status} onChange={(ev) => void setStatus(e.id, ev.target.value)} style={{ ...box, padding: 4 }}>
+                  <option value="reading">{t("library.status.reading")}</option>
+                  <option value="completed">{t("library.status.completed")}</option>
+                  <option value="plan_to_read">{t("library.status.plan_to_read")}</option>
+                  <option value="on_hold">{t("library.status.on_hold")}</option>
+                  <option value="dropped">{t("library.status.dropped")}</option>
                 </select>
-                <button style={chip(false)} onClick={() => void remove(e.id)}>Remove</button>
+                <button style={chip(false)} onClick={() => void remove(e.id)}>{t("common.remove")}</button>
               </div>
             </div>
           </article>
@@ -148,7 +150,7 @@ function chip(active: boolean): React.CSSProperties {
   return {
     display: "block",
     width: "100%",
-    textAlign: "left",
+    textAlign: "start",
     margin: "2px 0",
     padding: "6px 8px",
     borderRadius: 8,

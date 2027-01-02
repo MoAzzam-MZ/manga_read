@@ -1,9 +1,11 @@
 import { useEffect, useState, FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { getCsrf, login } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 
 export default function Login() {
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [error, setError] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
 
@@ -30,10 +32,10 @@ export default function Login() {
         return;
       }
       setError(
-        res.status === 429 ? "Too many attempts. Try again later." : "Invalid username or password"
+        res.status === 429 ? t("login.tooMany") : t("login.invalid")
       );
     } catch {
-      setError("Invalid username or password");
+      setError(t("login.invalid"));
     } finally {
       setLoggingIn(false);
     }
@@ -41,16 +43,16 @@ export default function Login() {
 
   return (
     <div data-testid="page-login">
-      <h1>Login</h1>
+      <h1>{t("login.title")}</h1>
       <form onSubmit={handleSubmit} noValidate>
         <label>
-          Username <input name="username" type="text" required />
+          {t("login.username")} <input name="username" type="text" required />
         </label>
         <label>
-          Password <input name="password" type="password" required />
+          {t("login.password")} <input name="password" type="password" required />
         </label>
         <button type="submit" disabled={loggingIn}>
-          {loggingIn ? "Signing in…" : "Sign in"}
+          {loggingIn ? t("login.signingIn") : t("login.signIn")}
         </button>
         {error && <p>{error}</p>}
       </form>
