@@ -24,8 +24,10 @@ services:
       APP_AUTH_USERNAME: ${APP_AUTH_USERNAME:-}
       APP_AUTH_PASSWORD: ${APP_AUTH_PASSWORD:-}
       SESSION_COOKIE_SECURE: "false"
+      ARCHIVE_ALLOWLIST_FILE: /archive-allowlist.txt
     volumes:
       - ${LIBRARY_DIR:-~/manga-library}:/library:ro
+      - ./archive-allowlist.txt:/archive-allowlist.txt:ro
     depends_on:
       db:
         condition: service_started

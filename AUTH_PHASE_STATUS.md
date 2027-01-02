@@ -311,3 +311,28 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
 - **Prober**: 8/8 steps ✅ (S1/S2, P1–P6), no deviations. P1 live search returned 12 `isAdult:true` of 25; P4 sanitization scan over the whole body: 0 hits for `<script`, `<iframe`, `on*`, `javascript:`, `data:`, tag set within allowlist, 10 externalLinks. Two cosmetic notes, no action: `total: 5000` is AniList's capped sentinel; the 401 body is pretty-printed while other ProblemDetail bodies are compact.
 - **Auditor**: phase/6 compliant on every check (no isAdult filter in queries, isAdult survives end-to-end, rate-limit + backoff real and tested, UA/timeouts/24h cache, no harvest loop, live test excluded, no secrets). Findings: F1 HIGH pre-existing (MangaBuddy/WeebCentral adult filters — accepted-for-now entry above, follow-up pass needed); F2 MEDIUM fixed (DescriptionSanitizerTest was untracked, now committed); F3 LOW accepted (`resultsAreCachedFor24Hours` asserts dedupe, not the 24h expiry value); F4 LOW fixed (comment off-by-one 20→21 pages).
 - **Flake fixed**: full `./mvnw -B verify` hit a 1000ms test timeout in `AniListClientTest.emptySearchReturnsEmptyPage` under load (passed alone). Default test client timeout raised 1000→5000 ms (the dedicated timeout test uses its own 300ms client). Re-run: `Tests run: 166, Failures: 0, Errors: 0, Skipped: 0` (164 + the 2 sanitizer tests).
+
+## Phase 7 (Archive.org source)
+
+**Date:** 2027-01-02
+
+### Changes
+- `source/ArchiveSource` — `@Component` `Source` bean (`id = "archive"`, type `archive`), picked up by `SourceRegistry` with no controller change.
+  - Search: `GET {base}/advancedsearch.php?q=<q> AND mediatype:texts&fl[]=identifier,title,licenseurl,collection&rows=<size>&page=<1-based>&output=json`, capped at 50 rows.
+  - Details/chapters from `GET {base}/metadata/{id}` (title, licenseurl, collection, files); chapters are the item's `.cbz`/`.pdf` files, natural-sorted, persisted via `ChapterRepository`.
+  - Pages/bytes reuse `ComicFile` (extracted from `LocalSource`, which now calls the same helper — no behaviour change).
+  - Two-condition gate, both required: `licenseurl` is a Creative Commons public-domain licence (mark 1.0, CC0, legacy `/licenses/publicdomain/`) **and** the identifier or one of its collections is in the allowlist file (`collection:<name>` entries). Allowlist is re-read per call and fails closed (missing/unreadable = nothing visible).
+  - Downloads cached under `ARCHIVE_CACHE_DIR` with SHA-256 filenames; cap `manga.source.archive.cache-mb` evicts least-recently-used first, never the file just fetched.
+  - HTTP: `User-Agent: manga-reader/0.1.0`, redirects followed manually only to `archive.org` / `*.archive.org` / the configured base host (max 5 hops), 5xx retried with exponential backoff, 429 → `RateLimitedException`, timeouts → `UpstreamTimeoutException`, 404 → `NotFoundException`; JSON responses cached 1h (Caffeine).
+- `source/ComicFile` — shared CBZ/PDF page listing and byte extraction moved out of `LocalSource` (zip-entry safety checks, entry/size caps, PDF render limits unchanged).
+- `application.properties` — `manga.source.archive.*` block (base-url, allowlist-file, cache-dir, cache-mb, timeout-ms, backoff-ms, max-retries).
+- `archive-allowlist.txt` at repo root — ships empty; `docker-compose.yml` mounts it read-only and sets `ARCHIVE_ALLOWLIST_FILE`. `archive-cache/` added to `.gitignore`.
+- README — "Archive.org source" section (gate rules, allowlist format, settings).
+- Tests: `ArchiveSourceTest` (16 WireMock tests) — full flow, allowlist gate (5 cases), redirect in-host vs out-of-host, 429, 5xx retry success and exhaustion, timeout, 404, cache eviction at cap.
+
+### Evidence (real output)
+- `./mvnw -B test -Dtest=ArchiveSourceTest` → `Tests run: 16, Failures: 0, Errors: 0, Skipped: 0`
+- `./mvnw -B verify` → `Tests run: 182, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`
+
+### Open questions
+- No live archive.org probe was run in this pass (WireMock only).

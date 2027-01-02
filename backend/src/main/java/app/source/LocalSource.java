@@ -1,23 +1,13 @@
 package app.source;
 
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.OptionalInt;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
-import javax.imageio.ImageIO;
-
-import org.apache.pdfbox.Loader;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.rendering.PDFRenderer;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Component;
@@ -165,65 +155,21 @@ public class LocalSource implements Source {
     @Override
     public List<PageRef> pages(String chapterId) {
         ensureScanned();
-        ChapterEntity entity = chapter(chapterId);
-        Path file = Path.of(entity.getFileRef());
-        validateInside(file);
-        String name = file.getFileName().toString().toLowerCase();
-        if (name.endsWith(".pdf")) {
-            return pdfPages(file, chapterId);
-        }
-        return zipPages(file, chapterId);
+        Path file = chapterFile(chapterId);
+        return ComicFile.pages(file, chapterId, props);
     }
 
     @Override
     public byte[] pageBytes(String chapterId, int index) {
         ensureScanned();
-        ChapterEntity entity = chapter(chapterId);
-        Path file = Path.of(entity.getFileRef());
+        Path file = chapterFile(chapterId);
+        return ComicFile.pageBytes(file, index, props);
+    }
+
+    private Path chapterFile(String chapterId) {
+        Path file = Path.of(chapter(chapterId).getFileRef());
         validateInside(file);
-        String name = file.getFileName().toString().toLowerCase();
-        if (name.endsWith(".pdf")) {
-            return renderPdfPage(file, index);
-        }
-        try (ZipFile zip = new ZipFile(file.toFile())) {
-            List<ZipEntry> images = new ArrayList<>();
-            long unpacked = 0;
-            int count = 0;
-            for (var entry : Collections.list(zip.entries())) {
-                if (!safeEntry(entry.getName())) {
-                    throw new NotFoundException("Unsafe zip entry " + entry.getName());
-                }
-                unpacked += entry.getSize();
-                count++;
-                if (count > props.getMaxZipEntries() || unpacked > props.getMaxUnpackedMb() * 1024L * 1024L) {
-                    throw new NotFoundException("Zip exceeds entry or size limits");
-                }
-                if (isImage(entry.getName())) {
-                    images.add(entry);
-                }
-            }
-            images.sort(Comparator.comparing(ZipEntry::getName, LocalSource::naturalCompare));
-            if (index < 0 || index >= images.size()) {
-                throw new NotFoundException("Page " + index + " not found in chapter " + chapterId);
-            }
-            ZipEntry entry = images.get(index);
-            long cap = props.getMaxUnpackedMb() * 1024L * 1024L;
-            if (entry.getSize() > cap) {
-                throw new NotFoundException("Zip entry exceeds size limit");
-            }
-            try (var in = zip.getInputStream(entry)) {
-                // reject oversized entries rather than silently truncating the page
-                byte[] bytes = in.readNBytes((int) Math.min(cap + 1, Integer.MAX_VALUE - 1));
-                if (bytes.length > cap) {
-                    throw new NotFoundException("Zip entry exceeds size limit");
-                }
-                return bytes;
-            }
-        } catch (NotFoundException ex) {
-            throw ex;
-        } catch (IOException ex) {
-            throw new NotFoundException("Cannot read page " + index + ": " + ex.getMessage());
-        }
+        return file;
     }
 
     @Override
@@ -244,94 +190,9 @@ public class LocalSource implements Source {
                 .orElseThrow(() -> new NotFoundException("Unknown chapter: " + chapterId));
     }
 
-    private List<PageRef> zipPages(Path file, String chapterId) {
-        List<PageRef> pages = new ArrayList<>();
-        long unpacked = 0;
-        int count = 0;
-        try (ZipFile zip = new ZipFile(file.toFile())) {
-            List<ZipEntry> entries = new ArrayList<>();
-            for (var entry : Collections.list(zip.entries())) {
-                if (!safeEntry(entry.getName())) {
-                    throw new NotFoundException("Unsafe zip entry " + entry.getName());
-                }
-                entries.add(entry);
-                unpacked += entry.getSize();
-                count++;
-            }
-            if (count > props.getMaxZipEntries()) {
-                throw new NotFoundException("Too many zip entries");
-            }
-            if (unpacked > props.getMaxUnpackedMb() * 1024L * 1024L) {
-                throw new NotFoundException("Zip unpacked size too large");
-            }
-            entries.stream()
-                    .filter(e -> isImage(e.getName()))
-                    .sorted(Comparator.comparing(ZipEntry::getName, LocalSource::naturalCompare))
-                    .forEach(e -> pages.add(new Source.PageRef(pages.size(),
-                            "/chapters/" + chapterId + "/pages/" + pages.size())));
-        } catch (NotFoundException ex) {
-            throw ex;
-        } catch (IOException ex) {
-            throw new NotFoundException("Cannot read chapter file: " + ex.getMessage());
-        }
-        return pages;
-    }
-
-    private List<PageRef> pdfPages(Path file, String chapterId) {
-        List<PageRef> pages = new ArrayList<>();
-        checkPdfSize(file);
-        try (PDDocument doc = Loader.loadPDF(Files.readAllBytes(file))) {
-            int count = doc.getNumberOfPages();
-            for (int i = 0; i < count; i++) {
-                pages.add(new Source.PageRef(i, "/chapters/" + chapterId + "/pages/" + i));
-            }
-        } catch (IOException ex) {
-            throw new NotFoundException("Cannot read PDF: " + ex.getMessage());
-        }
-        return pages;
-    }
-
-    private byte[] renderPdfPage(Path file, int index) {
-        checkPdfSize(file);
-        try (PDDocument doc = Loader.loadPDF(Files.readAllBytes(file))) {
-            int count = doc.getNumberOfPages();
-            if (index < 0 || index >= count) {
-                throw new NotFoundException("PDF page " + index + " not found");
-            }
-            var box = doc.getPage(index).getMediaBox();
-            if (box.getWidth() > props.getMaxPdfRenderSide() || box.getHeight() > props.getMaxPdfRenderSide()) {
-                throw new NotFoundException("PDF page " + index + " exceeds render size limit");
-            }
-            BufferedImage img = new PDFRenderer(doc).renderImage(index, 1.0f);
-            try (var out = new ByteArrayOutputStream()) {
-                ImageIO.write(img, "png", out);
-                return out.toByteArray();
-            }
-        } catch (NotFoundException ex) {
-            throw ex;
-        } catch (IOException ex) {
-            throw new NotFoundException("Cannot render PDF page " + index + ": " + ex.getMessage());
-        }
-    }
-
-    private void checkPdfSize(Path file) {
-        try {
-            if (Files.size(file) > props.getMaxPdfMb() * 1024L * 1024L) {
-                throw new NotFoundException("PDF exceeds size limit");
-            }
-        } catch (IOException ex) {
-            throw new NotFoundException("Cannot read PDF");
-        }
-    }
-
     private static boolean isChapter(String name) {
         String lower = name.toLowerCase();
         return lower.endsWith(".cbz") || lower.endsWith(".pdf");
-    }
-
-    private static boolean isImage(String name) {
-        String lower = name.toLowerCase();
-        return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp");
     }
 
     private static String stripExtension(String name) {
@@ -339,7 +200,7 @@ public class LocalSource implements Source {
         return dot > 0 ? name.substring(0, dot) : name;
     }
 
-    private static OptionalInt chapterNumber(String name) {
+    static OptionalInt chapterNumber(String name) {
         StringBuilder digits = new StringBuilder();
         for (int i = 0; i < name.length(); i++) {
             char c = name.charAt(i);
@@ -382,11 +243,6 @@ public class LocalSource implements Source {
             }
         }
         return Integer.compare(a.length(), b.length());
-    }
-
-    private static boolean safeEntry(String name) {
-        Path p = Path.of(name).normalize();
-        return !p.isAbsolute() && !p.toString().startsWith("..");
     }
 
     private void validateInside(Path file) {

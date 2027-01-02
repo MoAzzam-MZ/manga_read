@@ -68,6 +68,23 @@ npm run build           # production bundle (tsc + vite build)
 
 GitHub Actions runs `./mvnw -B verify` (backend) and `npm ci && npm test` (frontend) on every push/PR.
 
+## Archive.org source
+
+`GET /api/v1/sources/archive/search?q=...` searches archive.org; an item is only shown when **both** are true:
+
+1. its `licenseurl` is a Creative Commons public-domain license (CC0, Public Domain Mark or the legacy `publicdomain` URL), and
+2. its identifier, or one of its collections, is listed in the allowlist file.
+
+The allowlist file (`ARCHIVE_ALLOWLIST_FILE`, default `archive-allowlist.txt`) ships **empty** — nothing is visible until you add entries. Format, one per line:
+
+```
+grandes-detectives-026        # item identifier
+collection:comics_inbox       # every item in that collection
+# blank lines and # comments are ignored
+```
+
+Other settings: `ARCHIVE_CACHE_DIR` (downloaded CBZ/PDF cache, default `archive-cache`), `manga.source.archive.cache-mb` (cache cap, oldest files evicted first, default 1024), `ARCHIVE_BASE_URL` (override only for tests; defaults to `https://archive.org`). Requests send `User-Agent: manga-reader/0.1.0`, retry 5xx with exponential backoff, and follow redirects only within `*.archive.org`.
+
 ## Content policy
 
 Personal files and locally stored content. The source catalog syncs extension indexes from the Suwayomi/tachiyomi-extension and keiyoushi GitHub repos; remote source fetching goes through a Cloudflare-solver client. You are responsible for only reading content you have the right to.

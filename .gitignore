@@ -12,3 +12,7 @@ frontend/.vite/
 
 # Runtime index cache
 backend/index-cache/
+
+# Archive.org download cache
+archive-cache/
+backend/archive-cache/
