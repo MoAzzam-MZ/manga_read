@@ -336,3 +336,31 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
 
 ### Open questions
 - No live archive.org probe was run in this pass (WireMock only).
+
+## Phase 7 follow-up (2027-01-02)
+
+### Stale image root cause (prober P1/P2 FAIL)
+- The running Docker image predated the phase-7 commit; the source was correct but the jar had no `app.source.ArchiveSource`. Fixed with `docker compose build --no-cache app` then `docker compose up -d app`; `GET /api/v1/health` → 200. (The no-cache build took ~20 min because Maven re-downloaded deps at ~2 kB/s; it succeeds if you wait.)
+
+### P1 / P2 live re-probe (after rebuild)
+- P1 `GET /api/v1/sources` → 200, contains `{"id":"archive","name":"Archive.org","type":"archive","active":true}`.
+- P2 `GET /api/v1/sources/archive/search?q=grandes+detectives+026` → 200 `{"content":[],"page":0,"size":20,"total":1}` (route exists; fail-closed under the empty allowlist).
+- **Route note for prober**: the expected route is `/api/v1/sources/archive/search`; `/api/v1/archive/search` never existed. Re-probe using the standard `/api/v1/sources/{id}/...` convention.
+
+### Allowlist precondition for P2–P7
+- With one public-domain identifier added to the local `archive-allowlist.txt` (`grandes-detectives-026`, licenseurl `https://creativecommons.org/publicdomain/mark/1.0/`, collection `comics_inbox`, files: .cbz 83 MB + .pdf 18.7 MB), the full live chain was verified without a restart (the file is re-read per call and is bind-mounted into the container):
+  - search (`size=10` to bypass the 1h cached empty result for the earlier key) → 200, 1 item `{"id":"2","title":"Grandes Detectives 026 (Export Newspaper Service, 1958)",…}`.
+  - `GET /sources/archive/works/2` → 200 details; `GET /sources/archive/works/2/chapters` → 200, 2 chapters (id 4 `.cbz`, id 5 `.pdf`).
+  - `GET /sources/archive/chapters/5/pages` → 200, 36 pages after downloading the 18.7 MB PDF (~35 s); `GET /sources/archive/chapters/5/pages/0` → 200 `image/png` 3180 bytes (576×826). The 10 s request timeout did not abort the download.
+  - The CBZ chapter (id 4, 83 MB) was not downloaded.
+- **Precondition**: the prober needs ≥1 public-domain identifier in the local allowlist to verify P2–P7. The entry is left in the working tree **uncommitted**; the shipped template stays empty.
+
+### Test changes (committed)
+- `SourceContractTest` (abstract): one flow test — search → details → chapters → pages → pageBytes → openPage; `LocalSourceContractTest` and `ArchiveSourceContractTest` run it against both sources.
+- `ArchiveSourceTest.downloadCacheEvictsOldestFileAtCap`: pins the first file's mtime 60 s in the past and asserts the survivor is not the first file (was: only checked that one file remains).
+
+### Evidence
+- `cd backend && ./mvnw -B -o verify` → `Tests run: 184, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS` (was 182).
+
+### Audit findings intentionally left alone
+- Unused `ItemFile.format`; no comment on `ARCHIVE_BASE_URL` widening the redirect allowlist; Caffeine size/TTL not configurable; `evict()` swallows IO errors without a logger.
