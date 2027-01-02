@@ -411,3 +411,27 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
 ### Open questions
 - Unified search fans out to every persisted Tachiyomi-style source id, which have no adapter → they show up in `errors[]` on every search (noisy banner). Consider limiting fan-out to registry sources with an adapter (out of scope here).
 - Settings are per authenticated user (`Principal`); the reader uses the module cache so a settings change made in another tab needs a reload to reach an open reader.
+
+## Phase 8 follow-up (2027-01-02): prober D1 — errors[] noise
+
+### Change
+- `search/UnifiedSearchService` — before scheduling a source task, resolve it via `registry.get(id)`; a `NotFoundException` (catalog row whose type has no adapter, or an inactive row) means the source is not searchable, so it is skipped silently instead of producing an `errors[]` entry on every search. Adapter-backed sources that fail at request time still appear in `errors[]`.
+- New test `UnifiedSearchServiceTest.sourcesWithoutAnAdapterAreSkippedWithoutAnErrorEntry`.
+- Frontend `pages/Library.tsx` — `chip()` `textAlign: "left"` → `"start"` so the sidebar flips in RTL (auditor finding).
+
+### Evidence (real output)
+- `cd backend && ./mvnw -B -o test -Dtest=UnifiedSearchServiceTest,UnifiedSearchControllerTest` → `Tests run: 9, Failures: 0, Errors: 0, Skipped: 0`
+- `cd backend && ./mvnw -B -o verify` → `BUILD SUCCESS`; surefire total `Tests run: 200, Failures: 0, Errors: 0, Skipped: 0`
+- `cd frontend && npx vitest run` → `Test Files 7 passed (7)`, `Tests 29 passed (29)`
+- Rebuilt `app` + `frontend` images (`docker compose build app frontend && up -d`), fresh login, live re-probe:
+  - `GET /api/v1/search?q=One%20Piece` → 200, **20 335 bytes** (was 539 KB), 14 groups, **6 `errors[]` entries** (was 2 973) — all genuine upstream failures (`madox-lionz`/`madox-mangalek`/`madox-linkmanga`/`madox-lava` 403, `madox-comick`/`madox-mangadex` invalid JSON).
+
+### Prober deviations disposition
+- **D1 fixed** (above).
+- **D2 accepted**: PUT `/settings` is a full replace with uppercase enums `LTR|RTL`, `cover|contain|width`, `dark|light` — intentional, matches the UI; no `height` field exists in the spec or UI. Prober's lowercase/partial/`height` payloads were guesses.
+- **D3 no action**: restart persistence already checked in this phase (`docker compose restart app`, GET returns stored row); prober is not allowed to restart.
+- **D4 accepted**: `/search` has no source-scoping params (never specified); per-source search is `GET /api/v1/sources/{id}/search?q=` and the `madox-flame` empty result is that upstream's behaviour.
+- **D5 expected**: unauthenticated GET /settings → 401.
+
+### Open questions
+- None new. Per-user settings still require a reader reload to pick up a change made in another tab.

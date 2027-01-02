@@ -150,7 +150,7 @@ function chip(active: boolean): React.CSSProperties {
   return {
     display: "block",
     width: "100%",
-    textAlign: "left",
+    textAlign: "start",
     margin: "2px 0",
     padding: "6px 8px",
     borderRadius: 8,

@@ -113,6 +113,27 @@ class UnifiedSearchServiceTest {
     }
 
     @Test
+    void sourcesWithoutAnAdapterAreSkippedWithoutAnErrorEntry() {
+        SourceRegistry registry = registryWith(
+                new SourceRegistry.SourceInfo("5610655855358487221", "Tachiyomi Row", "tachiyomi",
+                        true, null, null),
+                new SourceRegistry.SourceInfo("local", "Local", "local", true, null, null));
+        when(registry.get("5610655855358487221"))
+                .thenThrow(new app.common.exceptions.NotFoundException("No adapter for source type: tachiyomi"));
+        Source local = mock(Source.class);
+        when(local.search("q", 0, 20)).thenReturn(new Page<Source.WorkSummary>(List.of(), 0, 20, 0));
+        when(registry.get("local")).thenReturn(local);
+        MetadataProvider metadata = anilist(new Page<>(List.of(), 0, 25, 0));
+
+        UnifiedSearchService.SearchResponse response =
+                new UnifiedSearchService(registry, metadata, 1000).search("q", 0, 20);
+
+        assertEquals(2, response.groups().size());
+        assertTrue(response.errors().isEmpty());
+        assertTrue(response.groups().stream().noneMatch(g -> g.sourceId().equals("5610655855358487221")));
+    }
+
+    @Test
     void anilistFailureIsReportedInErrors() {
         SourceRegistry registry = registryWith(
                 new SourceRegistry.SourceInfo("local", "Local", "local", true, null, null));

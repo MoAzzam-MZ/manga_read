@@ -58,6 +58,13 @@ public class UnifiedSearchService {
         List<String> ids = new ArrayList<>();
         List<Callable<SearchGroup>> tasks = new ArrayList<>();
         for (SourceRegistry.SourceInfo info : registry.all()) {
+            // Catalog rows whose type has no adapter (or that are inactive) are not
+            // searchable; skip them instead of adding an error entry on every search.
+            try {
+                registry.get(info.id());
+            } catch (NotFoundException ex) {
+                continue;
+            }
             ids.add(info.id());
             tasks.add(() -> {
                 Page<Source.WorkSummary> result = registry.get(info.id()).search(q, page, size);
