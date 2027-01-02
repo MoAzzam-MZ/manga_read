@@ -376,3 +376,6 @@ Fixtures cleared first: library entry 5 was already gone, entry 9 deleted, histo
 ### Full suite after D3 fix
 - `cd backend && ./mvnw -B -o verify` → `Tests run: 184, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`
 - `cd frontend && npm test` → `Test Files  5 passed (5)`, `Tests  22 passed (22)`
+
+## Phase 7 merged
+- PR #4 (phase/7 → main) merged 2027-01-02, merge commit `9f27bc4`.

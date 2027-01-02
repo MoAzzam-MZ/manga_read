@@ -25,9 +25,9 @@ README.md       This file
 2. Auth (done)
 3. Source interface, LocalSource, contract tests (done)
 4. Reader UI and progress (done)
-5. Library, categories, history
-6. AniList
-7. ArchiveSource
+5. Library, categories, history (done)
+6. AniList (done)
+7. ArchiveSource (done)
 8. Unified search, settings, i18n
 9. E2E, hardening, README
 
